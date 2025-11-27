@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package api;
+
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/nanipunepalle/2pc-nanipunepalle/api;api";
+
+message BalanceReq {
+  string account = 1;
+}
+
+message BalanceResp {
+  bool   ok      = 1;
+  string err     = 2;
+  int64  balance = 3;
+  string leader_addr = 4;  // helpful for redirects
+}
+
+message TransferReq {
+  string client_id = 1;
+  int64  tau       = 2;     // logical timestamp or seq
+  string sender    = 3;
+  string receiver  = 4;
+  int32  amount    = 5;
+}
+
+message TransferResp {
+  bool   ok         = 1;
+  string err        = 2;
+  string tx_id      = 3;
+  string coordinator_addr = 4;
+}
+
+service BankService {
+  rpc Balance(BalanceReq)   returns (BalanceResp);
+  rpc Transfer(TransferReq) returns (TransferResp);
+}

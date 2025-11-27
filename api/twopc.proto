@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package api;
+
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/nanipunepalle/2pc-nanipunepalle/api;api";
+
+message TxId {
+  string id = 1;  // globally unique, e.g. "clientId:tau"
+}
+
+message TxOp {
+  string sender   = 1;
+  string receiver = 2;
+  int32  amount   = 3;
+}
+
+enum TxState {
+  TX_UNKNOWN   = 0;
+  TX_PREPARED  = 1;
+  TX_COMMITTED = 2;
+  TX_ABORTED   = 3;
+}
+
+message PrepareTxReq {
+  TxId  tx_id = 1;
+  TxOp  op    = 2;
+}
+
+message PrepareTxResp {
+  bool    ok   = 1;   // YES/NO vote
+  string  err  = 2;
+}
+
+message CommitTxReq {
+  TxId tx_id = 1;
+}
+
+message AbortTxReq {
+  TxId tx_id = 1;
+}
+
+message TxStatusReq {
+  TxId tx_id = 1;
+}
+message TxStatusResp {
+  TxId    tx_id  = 1;
+  TxState state  = 2;
+}
+
+service TwoPCParticipant {
+  // Phase 1
+  rpc PrepareTx(PrepareTxReq) returns (PrepareTxResp);
+
+  // Phase 2
+  rpc CommitTx(CommitTxReq) returns (google.protobuf.Empty);
+  rpc AbortTx(AbortTxReq)   returns (google.protobuf.Empty);
+
+  // For debugging / recovery
+  rpc GetTxStatus(TxStatusReq) returns (TxStatusResp);
+}

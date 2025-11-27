@@ -1,0 +1,86 @@
+# top-most EditorConfig file
+root = true
+
+############################################################
+# Global defaults
+############################################################
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+max_line_length = 250
+
+############################################################
+# Go files (industry standard)
+############################################################
+[*.go]
+indent_style = tab     # Go uses tabs
+indent_size = 4
+max_line_length = off  # disable, gofmt manages formatting
+trim_trailing_whitespace = true
+
+############################################################
+# Proto files
+############################################################
+[*.proto]
+indent_style = space
+indent_size = 2
+max_line_length = 250
+
+############################################################
+# JSON / YAML / TOML
+############################################################
+[*.json]
+indent_style = space
+indent_size = 2
+max_line_length = 250
+
+[*.yaml]
+indent_style = space
+indent_size = 2
+max_line_length = 250
+
+[*.yml]
+indent_style = space
+indent_size = 2
+max_line_length = 250
+
+[*.toml]
+indent_style = space
+indent_size = 2
+max_line_length = 250
+
+############################################################
+# Markdown
+############################################################
+[*.md]
+indent_style = space
+indent_size = 2
+max_line_length = off  # long lines allowed
+trim_trailing_whitespace = false   # keep markdown formatting spaces
+
+############################################################
+# Shell scripts
+############################################################
+[*.sh]
+indent_style = space
+indent_size = 2
+max_line_length = 250
+
+############################################################
+# Makefiles
+############################################################
+[Makefile]
+indent_style = tab     # Makefile requires tabs
+max_line_length = off
+
+############################################################
+# Git files
+############################################################
+[*.gitignore]
+indent_style = space
+indent_size = 2
+max_line_length = 250
