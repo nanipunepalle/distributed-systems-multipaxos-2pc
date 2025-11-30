@@ -16,8 +16,9 @@ import (
 )
 
 type ClientConfig struct {
-	Bootstrap []string       `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
-	ShardMap  map[string]int `json:"shard_map"` // account→shard (or prefix→shard)
+	Bootstrap []string          `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
+	ShardMap  map[string]int    `json:"shard_map"` // account→shard (or prefix→shard)
+	Nodes     map[string]string `json:"nodes"`
 }
 
 func main() {

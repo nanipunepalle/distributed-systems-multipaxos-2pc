@@ -23,26 +23,10 @@ import (
 // ---------------------------
 
 type ClientConfig struct {
-	Bootstrap []string       `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
-	ShardMap  map[string]int `json:"shard_map"` // account→shard (or prefix→shard)
+	Bootstrap []string          `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
+	ShardMap  map[string]int    `json:"shard_map"` // account→shard (or prefix→shard)
+	Nodes     map[string]string `json:"nodes"`     // nodeID ("n1") -> addr ("localhost:9001")
 }
-
-// shardForAccount returns shard id for a given account using cfg.ShardMap.
-// It tries exact key, then first letter, then returns 0 if unknown.
-// func shardForAccount(cfg ClientConfig, acc string) int {
-// 	if acc == "" {
-// 		return 0
-// 	}
-// 	// exact match
-// 	if id, ok := cfg.ShardMap[acc]; ok {
-// 		return id
-// 	}
-// 	// prefix match (first letter), e.g. "A" → 1
-// 	if id, ok := cfg.ShardMap[acc[:1]]; ok {
-// 		return id
-// 	}
-// 	return 0
-// }
 
 // shardForAccount returns shard id for a given account.
 // Primary mode: numeric IDs with fixed ranges, per project spec:
@@ -68,18 +52,14 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 		case id >= 6001 && id <= 9000:
 			return 3
 		default:
-			// out of supported range → treat as unknown
 			return 0
 		}
 	}
 
 	// --- Fallback: old ShardMap behavior (for A,B,C... tests) ---
-
-	// exact match
 	if id, ok := cfg.ShardMap[acc]; ok {
 		return id
 	}
-	// prefix match (first letter), e.g. "A" → 1
 	if len(acc) > 0 {
 		if id, ok := cfg.ShardMap[acc[:1]]; ok {
 			return id
@@ -246,6 +226,43 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 }
 
 // ---------------------------
+// Failure / recovery helpers
+// ---------------------------
+
+// setNodeSilence calls PaxosReplica.SetSilence(enable) on node ni.
+func setNodeSilence(cfg ClientConfig, nodeID string, enable bool) {
+	addr, ok := cfg.Nodes[nodeID]
+	if !ok {
+		log.Printf("[FR] unknown node id %q, skipping", nodeID)
+		return
+	}
+
+	conn, err := grpc.Dial(addr, grpc.WithInsecure())
+	if err != nil {
+		log.Printf("[FR] dial %s (%s) failed: %v", nodeID, addr, err)
+		return
+	}
+	defer conn.Close()
+
+	client := api.NewPaxosReplicaClient(conn)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	_, err = client.SetSilence(ctx, &api.SilenceReq{Enable: enable})
+	if err != nil {
+		log.Printf("[FR] SetSilence(%s=%v) RPC error: %v", nodeID, enable, err)
+		return
+	}
+
+	if enable {
+		log.Printf("[FR] node %s (%s) FAILED (silenced)", nodeID, addr)
+	} else {
+		log.Printf("[FR] node %s (%s) RECOVERED (unsilenced)", nodeID, addr)
+	}
+}
+
+// ---------------------------
 // Main runner
 // ---------------------------
 
@@ -409,11 +426,9 @@ func main() {
 			// Try failure/recovery
 			if kind, nodeID, ok := parseFailRecover(cmd); ok {
 				if kind == "F" {
-					fmt.Printf("[SET %d] TODO: fail node %s (F)\n", set, nodeID)
-					// Here you can call PaxosReplica.SetSilence(true) for that node.
+					setNodeSilence(cfg, nodeID, true)
 				} else {
-					fmt.Printf("[SET %d] TODO: recover node %s (R)\n", set, nodeID)
-					// Here you can call PaxosReplica.SetSilence(false) for that node.
+					setNodeSilence(cfg, nodeID, false)
 				}
 				continue
 			}

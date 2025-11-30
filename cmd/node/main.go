@@ -105,20 +105,26 @@ func main() {
 	})
 
 	// ----------------------------------------------------
-	// Start gRPC server
+	// Start gRPC server (wire in Gate for failure injection)
 	// ----------------------------------------------------
 	lis, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 
-	grpcServer := grpc.NewServer()
+	// Use the same Gate that Replica uses for silencing.
+	gate := replica.Gate()
+
+	grpcServer := grpc.NewServer(
+		grpc.UnaryInterceptor(gate.Unary()),
+		grpc.StreamInterceptor(gate.Stream()),
+	)
+
 	api.RegisterPaxosReplicaServer(grpcServer, replica)
 	api.RegisterTwoPCParticipantServer(grpcServer, participant)
 	api.RegisterBankServiceServer(grpcServer, bankSvc)
 
 	log.Printf("[BOOT] gRPC server listening on %s", cfg.Addr)
-
 	if err := grpcServer.Serve(lis); err != nil {
 		log.Fatalf("serve: %v", err)
 	}

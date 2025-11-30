@@ -122,6 +122,10 @@ func newReplicaCore(id, addr string, peers []string, dataDir string, gate *Gate)
 	return r
 }
 
+func (r *Replica) Gate() *Gate {
+	return r.gate
+}
+
 func NewReplica(cfg Config) (*Replica, error) {
 	// Convert []Peer → []string
 	peerAddrs := make([]string, 0, len(cfg.Peers))
