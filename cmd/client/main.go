@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
@@ -61,17 +63,61 @@ func main() {
 
 // shardForAccount returns shard id for a given account using cfg.ShardMap.
 // It tries exact key, then first letter, then returns 0 if unknown.
+// func shardForAccount(cfg ClientConfig, acc string) int {
+// 	if acc == "" {
+// 		return 0
+// 	}
+// 	// exact match
+// 	if id, ok := cfg.ShardMap[acc]; ok {
+// 		return id
+// 	}
+// 	// prefix match (first letter), e.g. "A" → 1
+// 	if id, ok := cfg.ShardMap[acc[:1]]; ok {
+// 		return id
+// 	}
+// 	return 0
+// }
+
+// shardForAccount returns shard id for a given account.
+// Primary mode: numeric IDs with fixed ranges, per project spec:
+//
+//	Shard 1: 1..3000
+//	Shard 2: 3001..6000
+//	Shard 3: 6001..9000
+//
+// Fallback: if account is non-numeric, use cfg.ShardMap (for small tests).
 func shardForAccount(cfg ClientConfig, acc string) int {
+	acc = strings.TrimSpace(acc)
 	if acc == "" {
 		return 0
 	}
+
+	// --- Primary path: numeric id ---
+	if id, err := strconv.Atoi(acc); err == nil {
+		switch {
+		case id >= 1 && id <= 3000:
+			return 1
+		case id >= 3001 && id <= 6000:
+			return 2
+		case id >= 6001 && id <= 9000:
+			return 3
+		default:
+			// out of supported range → treat as unknown
+			return 0
+		}
+	}
+
+	// --- Fallback: old ShardMap behavior (for A,B,C... tests) ---
+
 	// exact match
 	if id, ok := cfg.ShardMap[acc]; ok {
 		return id
 	}
 	// prefix match (first letter), e.g. "A" → 1
-	if id, ok := cfg.ShardMap[acc[:1]]; ok {
-		return id
+	if len(acc) > 0 {
+		if id, ok := cfg.ShardMap[acc[:1]]; ok {
+			return id
+		}
 	}
 	return 0
 }

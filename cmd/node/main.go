@@ -68,6 +68,7 @@ func main() {
 		IsLeader: cfg.InitialLeader,
 		ShardMap: shardMap,
 	})
+
 	if err != nil {
 		log.Fatalf("init replica: %v", err)
 	}
@@ -78,21 +79,29 @@ func main() {
 	participant := twopc.NewParticipant(twopc.Config{
 		NodeID:  cfg.NodeID,
 		ShardID: cfg.ShardID,
-		Replica: replica,         // use Paxos to log prepare/commit
-		ShardKV: replica.State(), // underlying KV store
-		Logger:  log.Default(),
+		Replica: replica, // use Paxos to log prepare/commit
+		// ShardKV: replica.State(), // underlying KV store
+		Logger: log.Default(),
 	})
 
 	// ----------------------------------------------------
 	// Bank service (client API)
 	// ----------------------------------------------------
+	// bankSvc := shard.NewBankService(shard.BankConfig{
+	// 	NodeID:      cfg.NodeID,
+	// 	ShardID:     cfg.ShardID,
+	// 	Replica:     replica,
+	// 	ShardMap:    shardMap,
+	// 	Participant: participant,
+	// 	Logger:      log.Default(),
+	// })
+
+	// ----------------------------------------------------
+	// Bank service (client API) – intra-shard only
+	// ----------------------------------------------------
 	bankSvc := shard.NewBankService(shard.BankConfig{
-		NodeID:      cfg.NodeID,
-		ShardID:     cfg.ShardID,
-		Replica:     replica,
-		ShardMap:    shardMap,
-		Participant: participant,
-		Logger:      log.Default(),
+		Replica: replica,
+		Logger:  log.Default(),
 	})
 
 	// ----------------------------------------------------

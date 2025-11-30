@@ -33,6 +33,7 @@ const (
 	PaxosReplica_PrintView_FullMethodName       = "/api.PaxosReplica/PrintView"
 	PaxosReplica_Checkpoint_FullMethodName      = "/api.PaxosReplica/Checkpoint"
 	PaxosReplica_FetchCheckpoint_FullMethodName = "/api.PaxosReplica/FetchCheckpoint"
+	PaxosReplica_SetShardRange_FullMethodName   = "/api.PaxosReplica/SetShardRange"
 )
 
 // PaxosReplicaClient is the client API for PaxosReplica service.
@@ -52,6 +53,7 @@ type PaxosReplicaClient interface {
 	PrintView(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ViewDump, error)
 	Checkpoint(ctx context.Context, in *CheckpointMsg, opts ...grpc.CallOption) (*CheckpointResp, error)
 	FetchCheckpoint(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*CheckpointMsg, error)
+	SetShardRange(ctx context.Context, in *ShardRange, opts ...grpc.CallOption) (*emptypb.Empty, error)
 }
 
 type paxosReplicaClient struct {
@@ -192,6 +194,16 @@ func (c *paxosReplicaClient) FetchCheckpoint(ctx context.Context, in *emptypb.Em
 	return out, nil
 }
 
+func (c *paxosReplicaClient) SetShardRange(ctx context.Context, in *ShardRange, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, PaxosReplica_SetShardRange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaxosReplicaServer is the server API for PaxosReplica service.
 // All implementations must embed UnimplementedPaxosReplicaServer
 // for forward compatibility.
@@ -209,6 +221,7 @@ type PaxosReplicaServer interface {
 	PrintView(context.Context, *emptypb.Empty) (*ViewDump, error)
 	Checkpoint(context.Context, *CheckpointMsg) (*CheckpointResp, error)
 	FetchCheckpoint(context.Context, *emptypb.Empty) (*CheckpointMsg, error)
+	SetShardRange(context.Context, *ShardRange) (*emptypb.Empty, error)
 	mustEmbedUnimplementedPaxosReplicaServer()
 }
 
@@ -257,6 +270,9 @@ func (UnimplementedPaxosReplicaServer) Checkpoint(context.Context, *CheckpointMs
 }
 func (UnimplementedPaxosReplicaServer) FetchCheckpoint(context.Context, *emptypb.Empty) (*CheckpointMsg, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FetchCheckpoint not implemented")
+}
+func (UnimplementedPaxosReplicaServer) SetShardRange(context.Context, *ShardRange) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetShardRange not implemented")
 }
 func (UnimplementedPaxosReplicaServer) mustEmbedUnimplementedPaxosReplicaServer() {}
 func (UnimplementedPaxosReplicaServer) testEmbeddedByValue()                      {}
@@ -513,6 +529,24 @@ func _PaxosReplica_FetchCheckpoint_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PaxosReplica_SetShardRange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ShardRange)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaxosReplicaServer).SetShardRange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaxosReplica_SetShardRange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaxosReplicaServer).SetShardRange(ctx, req.(*ShardRange))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PaxosReplica_ServiceDesc is the grpc.ServiceDesc for PaxosReplica service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -571,6 +605,10 @@ var PaxosReplica_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FetchCheckpoint",
 			Handler:    _PaxosReplica_FetchCheckpoint_Handler,
+		},
+		{
+			MethodName: "SetShardRange",
+			Handler:    _PaxosReplica_SetShardRange_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

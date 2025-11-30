@@ -141,6 +141,12 @@ message CheckpointMsg {
 
 message CheckpointResp { bool ok = 1; string err = 2; }
 
+message ShardRange {
+  uint32 shard_id = 1;
+  uint32 start    = 2;
+  uint32 end      = 3;
+}
+
 service PaxosReplica {
   rpc ClientRequest(ClientReq) returns (ClientResp);
 
@@ -158,4 +164,6 @@ service PaxosReplica {
 
   rpc Checkpoint(CheckpointMsg)            returns (CheckpointResp);
   rpc FetchCheckpoint(google.protobuf.Empty) returns (CheckpointMsg);
+
+  rpc SetShardRange(ShardRange) returns (google.protobuf.Empty);
 }

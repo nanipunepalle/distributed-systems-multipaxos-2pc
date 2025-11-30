@@ -36,6 +36,6 @@ stop:
 	pkill -f "bin/node" || true
 
 clean:
-	rm -rf $(BINDIR) logs
+	rm -rf $(BINDIR) logs data
 
 .PHONY: all proto build run-nodes stop-nodes clean

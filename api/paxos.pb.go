@@ -1431,6 +1431,66 @@ func (x *CheckpointResp) GetErr() string {
 	return ""
 }
 
+type ShardRange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShardId       uint32                 `protobuf:"varint,1,opt,name=shard_id,json=shardId,proto3" json:"shard_id,omitempty"`
+	Start         uint32                 `protobuf:"varint,2,opt,name=start,proto3" json:"start,omitempty"`
+	End           uint32                 `protobuf:"varint,3,opt,name=end,proto3" json:"end,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShardRange) Reset() {
+	*x = ShardRange{}
+	mi := &file_api_paxos_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShardRange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShardRange) ProtoMessage() {}
+
+func (x *ShardRange) ProtoReflect() protoreflect.Message {
+	mi := &file_api_paxos_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShardRange.ProtoReflect.Descriptor instead.
+func (*ShardRange) Descriptor() ([]byte, []int) {
+	return file_api_paxos_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ShardRange) GetShardId() uint32 {
+	if x != nil {
+		return x.ShardId
+	}
+	return 0
+}
+
+func (x *ShardRange) GetStart() uint32 {
+	if x != nil {
+		return x.Start
+	}
+	return 0
+}
+
+func (x *ShardRange) GetEnd() uint32 {
+	if x != nil {
+		return x.End
+	}
+	return 0
+}
+
 var File_api_paxos_proto protoreflect.FileDescriptor
 
 const file_api_paxos_proto_rawDesc = "" +
@@ -1545,7 +1605,12 @@ const file_api_paxos_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"2\n" +
 	"\x0eCheckpointResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x10\n" +
-	"\x03err\x18\x02 \x01(\tR\x03err2\xac\x05\n" +
+	"\x03err\x18\x02 \x01(\tR\x03err\"O\n" +
+	"\n" +
+	"ShardRange\x12\x19\n" +
+	"\bshard_id\x18\x01 \x01(\rR\ashardId\x12\x14\n" +
+	"\x05start\x18\x02 \x01(\rR\x05start\x12\x10\n" +
+	"\x03end\x18\x03 \x01(\rR\x03end2\xe6\x05\n" +
 	"\fPaxosReplica\x120\n" +
 	"\rClientRequest\x12\x0e.api.ClientReq\x1a\x0f.api.ClientResp\x12,\n" +
 	"\aPrepare\x12\x0f.api.PromiseReq\x1a\x10.api.PromiseResp\x12+\n" +
@@ -1561,7 +1626,8 @@ const file_api_paxos_proto_rawDesc = "" +
 	"\tPrintView\x12\x16.google.protobuf.Empty\x1a\r.api.ViewDump\x125\n" +
 	"\n" +
 	"Checkpoint\x12\x12.api.CheckpointMsg\x1a\x13.api.CheckpointResp\x12=\n" +
-	"\x0fFetchCheckpoint\x12\x16.google.protobuf.Empty\x1a\x12.api.CheckpointMsgB4Z2github.com/nanipunepalle/2pc-nanipunepalle/api;apib\x06proto3"
+	"\x0fFetchCheckpoint\x12\x16.google.protobuf.Empty\x1a\x12.api.CheckpointMsg\x128\n" +
+	"\rSetShardRange\x12\x0f.api.ShardRange\x1a\x16.google.protobuf.EmptyB4Z2github.com/nanipunepalle/2pc-nanipunepalle/api;apib\x06proto3"
 
 var (
 	file_api_paxos_proto_rawDescOnce sync.Once
@@ -1575,7 +1641,7 @@ func file_api_paxos_proto_rawDescGZIP() []byte {
 	return file_api_paxos_proto_rawDescData
 }
 
-var file_api_paxos_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_api_paxos_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_api_paxos_proto_goTypes = []any{
 	(*Ballot)(nil),            // 0: api.Ballot
 	(*Tx)(nil),                // 1: api.Tx
@@ -1601,8 +1667,9 @@ var file_api_paxos_proto_goTypes = []any{
 	(*SilenceReq)(nil),        // 21: api.SilenceReq
 	(*CheckpointMsg)(nil),     // 22: api.CheckpointMsg
 	(*CheckpointResp)(nil),    // 23: api.CheckpointResp
-	nil,                       // 24: api.CheckpointMsg.StateEntry
-	(*emptypb.Empty)(nil),     // 25: google.protobuf.Empty
+	(*ShardRange)(nil),        // 24: api.ShardRange
+	nil,                       // 25: api.CheckpointMsg.StateEntry
+	(*emptypb.Empty)(nil),     // 26: google.protobuf.Empty
 }
 var file_api_paxos_proto_depIdxs = []int32{
 	1,  // 0: api.ClientReq.tx:type_name -> api.Tx
@@ -1621,35 +1688,37 @@ var file_api_paxos_proto_depIdxs = []int32{
 	15, // 13: api.DBDump.pairs:type_name -> api.DBPair
 	17, // 14: api.StatusDump.entries:type_name -> api.StatusEntry
 	10, // 15: api.ViewDump.views:type_name -> api.NewViewReq
-	24, // 16: api.CheckpointMsg.state:type_name -> api.CheckpointMsg.StateEntry
+	25, // 16: api.CheckpointMsg.state:type_name -> api.CheckpointMsg.StateEntry
 	2,  // 17: api.PaxosReplica.ClientRequest:input_type -> api.ClientReq
 	4,  // 18: api.PaxosReplica.Prepare:input_type -> api.PromiseReq
 	7,  // 19: api.PaxosReplica.Accept:input_type -> api.AcceptReq
 	9,  // 20: api.PaxosReplica.Commit:input_type -> api.CommitReq
 	10, // 21: api.PaxosReplica.NewView:input_type -> api.NewViewReq
-	25, // 22: api.PaxosReplica.FetchLeader:input_type -> google.protobuf.Empty
+	26, // 22: api.PaxosReplica.FetchLeader:input_type -> google.protobuf.Empty
 	21, // 23: api.PaxosReplica.SetSilence:input_type -> api.SilenceReq
-	25, // 24: api.PaxosReplica.PrintLog:input_type -> google.protobuf.Empty
-	25, // 25: api.PaxosReplica.PrintDB:input_type -> google.protobuf.Empty
+	26, // 24: api.PaxosReplica.PrintLog:input_type -> google.protobuf.Empty
+	26, // 25: api.PaxosReplica.PrintDB:input_type -> google.protobuf.Empty
 	12, // 26: api.PaxosReplica.PrintStatus:input_type -> api.SeqQuery
-	25, // 27: api.PaxosReplica.PrintView:input_type -> google.protobuf.Empty
+	26, // 27: api.PaxosReplica.PrintView:input_type -> google.protobuf.Empty
 	22, // 28: api.PaxosReplica.Checkpoint:input_type -> api.CheckpointMsg
-	25, // 29: api.PaxosReplica.FetchCheckpoint:input_type -> google.protobuf.Empty
-	3,  // 30: api.PaxosReplica.ClientRequest:output_type -> api.ClientResp
-	6,  // 31: api.PaxosReplica.Prepare:output_type -> api.PromiseResp
-	8,  // 32: api.PaxosReplica.Accept:output_type -> api.AcceptedResp
-	25, // 33: api.PaxosReplica.Commit:output_type -> google.protobuf.Empty
-	11, // 34: api.PaxosReplica.NewView:output_type -> api.NewViewResp
-	20, // 35: api.PaxosReplica.FetchLeader:output_type -> api.FetchLeaderResult
-	25, // 36: api.PaxosReplica.SetSilence:output_type -> google.protobuf.Empty
-	14, // 37: api.PaxosReplica.PrintLog:output_type -> api.LogDump
-	16, // 38: api.PaxosReplica.PrintDB:output_type -> api.DBDump
-	18, // 39: api.PaxosReplica.PrintStatus:output_type -> api.StatusDump
-	19, // 40: api.PaxosReplica.PrintView:output_type -> api.ViewDump
-	23, // 41: api.PaxosReplica.Checkpoint:output_type -> api.CheckpointResp
-	22, // 42: api.PaxosReplica.FetchCheckpoint:output_type -> api.CheckpointMsg
-	30, // [30:43] is the sub-list for method output_type
-	17, // [17:30] is the sub-list for method input_type
+	26, // 29: api.PaxosReplica.FetchCheckpoint:input_type -> google.protobuf.Empty
+	24, // 30: api.PaxosReplica.SetShardRange:input_type -> api.ShardRange
+	3,  // 31: api.PaxosReplica.ClientRequest:output_type -> api.ClientResp
+	6,  // 32: api.PaxosReplica.Prepare:output_type -> api.PromiseResp
+	8,  // 33: api.PaxosReplica.Accept:output_type -> api.AcceptedResp
+	26, // 34: api.PaxosReplica.Commit:output_type -> google.protobuf.Empty
+	11, // 35: api.PaxosReplica.NewView:output_type -> api.NewViewResp
+	20, // 36: api.PaxosReplica.FetchLeader:output_type -> api.FetchLeaderResult
+	26, // 37: api.PaxosReplica.SetSilence:output_type -> google.protobuf.Empty
+	14, // 38: api.PaxosReplica.PrintLog:output_type -> api.LogDump
+	16, // 39: api.PaxosReplica.PrintDB:output_type -> api.DBDump
+	18, // 40: api.PaxosReplica.PrintStatus:output_type -> api.StatusDump
+	19, // 41: api.PaxosReplica.PrintView:output_type -> api.ViewDump
+	23, // 42: api.PaxosReplica.Checkpoint:output_type -> api.CheckpointResp
+	22, // 43: api.PaxosReplica.FetchCheckpoint:output_type -> api.CheckpointMsg
+	26, // 44: api.PaxosReplica.SetShardRange:output_type -> google.protobuf.Empty
+	31, // [31:45] is the sub-list for method output_type
+	17, // [17:31] is the sub-list for method input_type
 	17, // [17:17] is the sub-list for extension type_name
 	17, // [17:17] is the sub-list for extension extendee
 	0,  // [0:17] is the sub-list for field type_name
@@ -1666,7 +1735,7 @@ func file_api_paxos_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_paxos_proto_rawDesc), len(file_api_paxos_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

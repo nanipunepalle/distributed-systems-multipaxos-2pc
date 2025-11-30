@@ -16,8 +16,8 @@ type Config struct {
 	NodeID  string
 	ShardID uint32
 	Replica *paxos.Replica
-	ShardKV *paxos.KVStore
-	Logger  *log.Logger
+	// ShardKV *paxos.KVStore
+	Logger *log.Logger
 }
 
 type txState struct {
@@ -31,8 +31,8 @@ type Participant struct {
 	nodeID  string
 	shardID uint32
 	replica *paxos.Replica
-	store   *paxos.KVStore
-	logger  *log.Logger
+	// store   *paxos.KVStore
+	logger *log.Logger
 
 	mu  sync.Mutex
 	txs map[string]*txState
@@ -47,9 +47,9 @@ func NewParticipant(cfg Config) *Participant {
 		nodeID:  cfg.NodeID,
 		shardID: cfg.ShardID,
 		replica: cfg.Replica,
-		store:   cfg.ShardKV,
-		logger:  l,
-		txs:     make(map[string]*txState),
+		// store:   cfg.ShardKV,
+		logger: l,
+		txs:    make(map[string]*txState),
 	}
 	p.logger.Printf("[2PC] NewParticipant node=%s shard=%d", cfg.NodeID, cfg.ShardID)
 	return p
