@@ -1,17 +1,21 @@
 // pkg/shard/shard.go
 package shard
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+)
 
 // // -----------------------------
 // // Shard mapping
 // // -----------------------------
 
 type NodeInfo struct {
-	NodeID    string `json:"node_id"`
-	ClusterID string `json:"cluster_id"`
-	ShardID   uint32 `json:"shard_id"`
-	Addr      string `json:"addr"`
+	NodeID        string `json:"node_id"`
+	ClusterID     string `json:"cluster_id"`
+	ShardID       uint32 `json:"shard_id"`
+	Addr          string `json:"addr"`
+	InitialLeader bool   `json:"initial_leader"`
 }
 
 type Mapping struct {
@@ -19,17 +23,8 @@ type Mapping struct {
 }
 
 // // Now accept []NodeInfo directly (not an anonymous struct slice)
-func NewMappingFromConfig(all []NodeInfo) *Mapping {
-	m := &Mapping{}
-	for _, n := range all {
-		m.nodes = append(m.nodes, NodeInfo{
-			NodeID:    n.NodeID,
-			ClusterID: n.ClusterID,
-			ShardID:   n.ShardID,
-			Addr:      n.Addr,
-		})
-	}
-	return m
+func NewMappingFromConfig(ns []NodeInfo) *Mapping {
+	return &Mapping{nodes: ns}
 }
 
 func (m *Mapping) DebugString() string {
@@ -37,19 +32,31 @@ func (m *Mapping) DebugString() string {
 }
 
 // // ShardForAccount: placeholder hash (assign by first letter).
-func (m *Mapping) ShardForAccount(account string) uint32 {
-	if account == "" {
+
+func (m *Mapping) LeaderAddr(shardID uint32) (string, bool) {
+	for _, n := range m.nodes {
+		if n.ShardID == shardID && n.InitialLeader {
+			return n.Addr, true
+		}
+	}
+	return "", false
+}
+
+// Used by coordinator; you can also inline this logic.
+func (m *Mapping) ShardForAccount(acc string) uint32 {
+	id, err := strconv.Atoi(acc)
+	if err != nil {
 		return 0
 	}
-	// A/B → 1, C/D → 2, rest → 3 by default
-	ch := account[0]
 	switch {
-	case ch >= 'A' && ch <= 'B':
+	case id >= 1 && id <= 3000:
 		return 1
-	case ch >= 'C' && ch <= 'D':
+	case id >= 3001 && id <= 6000:
 		return 2
-	default:
+	case id >= 6001 && id <= 9000:
 		return 3
+	default:
+		return 0
 	}
 }
 

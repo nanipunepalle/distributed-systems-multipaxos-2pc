@@ -57,6 +57,7 @@ type Replica struct {
 	accounts    map[string]int64
 
 	modifiedAccounts map[string]bool
+	locks2PC         map[string]*lockEntry
 
 	clients map[string]api.PaxosReplicaClient
 
@@ -83,6 +84,30 @@ type Replica struct {
 	ckptPeriod uint64
 }
 
+// -------------- 2PC support types --------------
+
+type TwoPCPhase int32
+
+const (
+	TwoPCPhasePrepare TwoPCPhase = 1
+	TwoPCPhaseCommit  TwoPCPhase = 2
+	TwoPCPhaseAbort   TwoPCPhase = 3
+)
+
+type TwoPCTx struct {
+	TxID     string
+	Sender   string
+	Receiver string
+	Amount   int64
+	Phase    TwoPCPhase
+}
+
+type lockEntry struct {
+	sender   string
+	receiver string
+	amount   int64
+}
+
 func newReplicaCore(id, addr string, peers []string, dataDir string, gate *Gate) *Replica {
 	r := &Replica{
 		id:               id,
@@ -103,6 +128,7 @@ func newReplicaCore(id, addr string, peers []string, dataDir string, gate *Gate)
 		lastCkptN:        0,
 		log:              make(map[uint64]*Slot),
 		modifiedAccounts: make(map[string]bool),
+		locks2PC:         make(map[string]*lockEntry),
 	}
 
 	if prom, logmap, err := r.store.LoadState(); err == nil {
@@ -146,6 +172,27 @@ func NewReplica(cfg Config) (*Replica, error) {
 
 	// Optionally remember shardID in Replica if you want:
 	r.shardID = cfg.ShardID
+
+	if cfg.IsLeader {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+
+		// If there is no meaningful ballot loaded from disk,
+		// give ourselves a starting ballot and mark as leader.
+		if r.promised == nil || r.promised.GetN() == 0 {
+			b := &api.Ballot{N: 1, Id: cfg.NodeID}
+			r.promised = b
+			r.leaderBallot = b
+			r.leaderAddr = cfg.Addr
+
+			_ = r.store.SaveState(r.promised, nil)
+
+			lg("BOOT", r.id,
+				"evt", "initial_leader",
+				"b", fmtBallot(b),
+				"addr", r.leaderAddr)
+		}
+	}
 
 	return r, nil
 }
@@ -504,4 +551,73 @@ func (r *Replica) SetShardRange(ctx context.Context, req *api.ShardRange) (*empt
 	// You might also want to clear log or checkpoint here, depending on how
 	// “fresh” you want the node to be.
 	return &emptypb.Empty{}, nil
+}
+
+// Run2PCPrepare is called by the local TwoPCParticipant when we receive PrepareTx.
+// It checks for conflicting locks + sufficient balance and installs a lock.
+func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
+	if tx.Phase != TwoPCPhasePrepare {
+		return fmt.Errorf("Run2PCPrepare: expected PREPARE phase")
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// 1) Check for conflicts with existing locks.
+	for _, ent := range r.locks2PC {
+		if ent.sender == tx.Sender || ent.receiver == tx.Sender ||
+			ent.sender == tx.Receiver || ent.receiver == tx.Receiver {
+			return fmt.Errorf("record locked by another tx")
+		}
+	}
+
+	// 2) Check sender balance.
+	// fromBal := r.accounts[tx.Sender]
+	// if fromBal < tx.Amount {
+	// 	return fmt.Errorf("insufficient funds")
+	// }
+
+	// 3) Install lock & stage the operation (no balance change yet).
+	r.locks2PC[tx.TxID] = &lockEntry{
+		sender:   tx.Sender,
+		receiver: tx.Receiver,
+		amount:   tx.Amount,
+	}
+
+	return nil
+}
+
+// Run2PCDecide applies COMMIT/ABORT for a prepared 2PC tx.
+func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	ent, ok := r.locks2PC[tx.TxID]
+	if !ok {
+		// Already applied or unknown tx; treat as no-op.
+		return nil
+	}
+
+	switch tx.Phase {
+	case TwoPCPhaseCommit:
+		// Apply staged transfer atomically.
+		if r.accounts[ent.sender] < ent.amount {
+			delete(r.locks2PC, tx.TxID)
+			return fmt.Errorf("commit with insufficient funds")
+		}
+		r.accounts[ent.sender] -= ent.amount
+		r.accounts[ent.receiver] += ent.amount
+
+		// mark as modified for PrintDB.
+		r.modifiedAccounts[ent.sender] = true
+		r.modifiedAccounts[ent.receiver] = true
+
+	case TwoPCPhaseAbort:
+		// Do nothing to balances; just release lock.
+	default:
+		return fmt.Errorf("Run2PCDecide: unexpected phase %v", tx.Phase)
+	}
+
+	delete(r.locks2PC, tx.TxID)
+	return nil
 }

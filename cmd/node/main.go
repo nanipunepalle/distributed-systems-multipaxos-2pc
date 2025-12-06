@@ -100,8 +100,9 @@ func main() {
 	// Bank service (client API) – intra-shard only
 	// ----------------------------------------------------
 	bankSvc := shard.NewBankService(shard.BankConfig{
-		Replica: replica,
-		Logger:  log.Default(),
+		Replica:  replica,
+		ShardMap: shardMap,
+		Logger:   log.Default(),
 	})
 
 	// ----------------------------------------------------
