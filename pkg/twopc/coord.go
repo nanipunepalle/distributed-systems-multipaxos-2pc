@@ -33,6 +33,7 @@ func txIDProto(id string) *api.TxId { return &api.TxId{Id: id} }
 
 // RunCoordinator2PC executes the two-phase commit across
 // the local coordinator shard and the remote participant shard.
+// Both prepare and commit phases run through Paxos consensus.
 func RunCoordinator2PC(ctx context.Context, cfg CoordConfig) error {
 	if cfg.LocalReplica == nil {
 		return fmt.Errorf("RunCoordinator2PC: LocalReplica is nil")
@@ -65,26 +66,40 @@ func RunCoordinator2PC(ctx context.Context, cfg CoordConfig) error {
 	ctxP, cancelP := context.WithTimeout(ctx, 3*time.Second)
 	defer cancelP()
 
-	// 1) Ask receiver shard to prepare.
-	prepResp, err := pcli.PrepareTx(ctxP, prepReq)
-	if err != nil {
-		return fmt.Errorf("participant PrepareTx RPC failed: %w", err)
-	}
-	if !prepResp.GetOk() {
-		return fmt.Errorf("participant prepare rejected: %s", prepResp.GetErr())
-	}
-
-	// 2) Prepare locally on coordinator shard.
-	if err := cfg.LocalReplica.Run2PCPrepare(ctx, &paxos.TwoPCTx{
+	// 1) Prepare locally on coordinator shard first (run Paxos consensus).
+	if err := cfg.LocalReplica.Propose2PC(ctx, &paxos.TwoPCTx{
 		TxID:     cfg.TxID,
 		Sender:   cfg.Sender,
 		Receiver: cfg.Receiver,
 		Amount:   cfg.Amount,
 		Phase:    paxos.TwoPCPhasePrepare,
 	}); err != nil {
-		// Tell participant to abort.
-		_, _ = pcli.AbortTx(context.Background(), &api.AbortTxReq{TxId: txIDProto(cfg.TxID)})
 		return fmt.Errorf("local prepare failed: %w", err)
+	}
+
+	// 2) Ask receiver shard to prepare (they will run Paxos consensus).
+	prepResp, err := pcli.PrepareTx(ctxP, prepReq)
+	if err != nil {
+		// Abort locally since participant couldn't be reached.
+		_ = cfg.LocalReplica.Propose2PC(context.Background(), &paxos.TwoPCTx{
+			TxID:     cfg.TxID,
+			Sender:   cfg.Sender,
+			Receiver: cfg.Receiver,
+			Amount:   cfg.Amount,
+			Phase:    paxos.TwoPCPhaseAbort,
+		})
+		return fmt.Errorf("participant PrepareTx RPC failed: %w", err)
+	}
+	if !prepResp.GetOk() {
+		// Abort locally since participant rejected.
+		_ = cfg.LocalReplica.Propose2PC(context.Background(), &paxos.TwoPCTx{
+			TxID:     cfg.TxID,
+			Sender:   cfg.Sender,
+			Receiver: cfg.Receiver,
+			Amount:   cfg.Amount,
+			Phase:    paxos.TwoPCPhaseAbort,
+		})
+		return fmt.Errorf("participant prepare rejected: %s", prepResp.GetErr())
 	}
 
 	// =========================
@@ -92,21 +107,24 @@ func RunCoordinator2PC(ctx context.Context, cfg CoordConfig) error {
 	// =========================
 	decReq := &api.CommitTxReq{TxId: txIDProto(cfg.TxID)}
 
-	// First commit locally.
-	if err := cfg.LocalReplica.Run2PCDecide(ctx, &paxos.TwoPCTx{
-		TxID:  cfg.TxID,
-		Phase: paxos.TwoPCPhaseCommit,
+	// First commit locally (run Paxos consensus).
+	if err := cfg.LocalReplica.Propose2PC(ctx, &paxos.TwoPCTx{
+		TxID:     cfg.TxID,
+		Sender:   cfg.Sender,
+		Receiver: cfg.Receiver,
+		Amount:   cfg.Amount,
+		Phase:    paxos.TwoPCPhaseCommit,
 	}); err != nil {
 		// Abort participant if local commit failed.
 		_, _ = pcli.AbortTx(context.Background(), &api.AbortTxReq{TxId: txIDProto(cfg.TxID)})
 		return fmt.Errorf("local commit failed: %w", err)
 	}
 
-	// Then commit on receiver shard.
+	// Then commit on receiver shard (they will run Paxos consensus).
 	ctxC, cancelC := context.WithTimeout(ctx, 3*time.Second)
 	defer cancelC()
 	if _, err := pcli.CommitTx(ctxC, decReq); err != nil {
-		// In a real system we’d repair later; for project we just surface error.
+		// In a real system we'd repair later; for project we just surface error.
 		return fmt.Errorf("participant CommitTx RPC failed: %w", err)
 	}
 

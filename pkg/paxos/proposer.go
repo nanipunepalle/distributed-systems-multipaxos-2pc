@@ -27,7 +27,35 @@ func (r *Replica) Propose(ctx context.Context, cr *api.ClientReq) error {
 		return err
 	}
 
+	// === INTRA-SHARD LOCKING ===
+	// Now that we've become leader, check and acquire locks before accepting.
+	from := cr.GetTx().GetSender()
+	to := cr.GetTx().GetReceiver()
+	tau := cr.GetTau()
+	intraTxID := fmt.Sprintf("intra:%d", tau)
+
 	r.mu.Lock()
+	// Check if sender or receiver is locked by another transaction
+	for lockID, ent := range r.locks2PC {
+		if lockID == intraTxID {
+			continue // our own lock from a retry
+		}
+		if ent.sender == from || ent.receiver == from ||
+			ent.sender == to || ent.receiver == to {
+			r.mu.Unlock()
+			lg("PROP", r.id, "evt", "skip_locked", "tau", tau, "from", from, "to", to, "blocking_tx", lockID)
+			return fmt.Errorf("record locked by another transaction")
+		}
+	}
+
+	// Acquire locks on both sender and receiver
+	r.locks2PC[intraTxID] = &lockEntry{
+		sender:   from,
+		receiver: to,
+		amount:   int64(cr.GetTx().GetAmount()),
+	}
+	lg("PROP", r.id, "evt", "lock_acquired", "tau", tau, "from", from, "to", to)
+
 	s := r.nextSeq
 	r.upsertSlotLocked(s)
 	r.nextSeq++
@@ -36,12 +64,17 @@ func (r *Replica) Propose(ctx context.Context, cr *api.ClientReq) error {
 	val := r.marshalClient(cr)
 	lg("PROP", r.id, "step", "accept_start", "b", fmtBallot(b), "s", s)
 	if ok := r.acceptRoundWithLeader(ctx, b, s, val); !ok {
+		// Release lock on failure
+		r.mu.Lock()
+		delete(r.locks2PC, intraTxID)
+		r.mu.Unlock()
 		lg("PROP", r.id, "step", "accept_no_quorum", "b", fmtBallot(b), "s", s)
 		return fmt.Errorf("accept failed: no quorum")
 	}
 
 	lg("PROP", r.id, "step", "commit_broadcast", "b", fmtBallot(b), "s", s)
 	r.commitRoundWithLeader(ctx, b, s, val)
+	// Note: lock is released in applyOnceLocked after execution
 
 	r.mu.Lock()
 	r.leaderBallot = b

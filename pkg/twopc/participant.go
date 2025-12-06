@@ -56,6 +56,7 @@ func NewParticipant(cfg Config) *Participant {
 // ------------------------------
 
 // Phase 1: Prepare
+// This runs Paxos consensus to replicate the prepare decision across the cluster.
 func (p *Participant) PrepareTx(
 	ctx context.Context,
 	req *api.PrepareTxReq,
@@ -67,8 +68,9 @@ func (p *Participant) PrepareTx(
 	p.logger.Printf("[2PC][%s] PrepareTx id=%s (%s -> %s amt=%d)",
 		p.nodeID, txID, op.GetSender(), op.GetReceiver(), op.GetAmount())
 
-	// Ask Paxos replica to perform local "prepare" logic.
-	err := p.replica.Run2PCPrepare(ctx, &paxos.TwoPCTx{
+	// Run Paxos consensus for the prepare phase.
+	// This ensures all replicas in this cluster execute the prepare.
+	err := p.replica.Propose2PC(ctx, &paxos.TwoPCTx{
 		TxID:     txID,
 		Sender:   op.GetSender(),
 		Receiver: op.GetReceiver(),
@@ -94,6 +96,7 @@ func (p *Participant) PrepareTx(
 }
 
 // Phase 2: Commit
+// This runs Paxos consensus to replicate the commit decision across the cluster.
 func (p *Participant) CommitTx(
 	ctx context.Context,
 	req *api.CommitTxReq,
@@ -102,9 +105,25 @@ func (p *Participant) CommitTx(
 	txID := req.GetTxId().GetId()
 	p.logger.Printf("[2PC][%s] CommitTx id=%s", p.nodeID, txID)
 
-	if err := p.replica.Run2PCDecide(ctx, &paxos.TwoPCTx{
-		TxID:  txID,
-		Phase: paxos.TwoPCPhaseCommit,
+	// Get the transaction details from our stored state.
+	p.mu.Lock()
+	st, ok := p.txStates[txID]
+	var sender, receiver string
+	var amount int64
+	if ok && st.op != nil {
+		sender = st.op.GetSender()
+		receiver = st.op.GetReceiver()
+		amount = int64(st.op.GetAmount())
+	}
+	p.mu.Unlock()
+
+	// Run Paxos consensus for the commit phase.
+	if err := p.replica.Propose2PC(ctx, &paxos.TwoPCTx{
+		TxID:     txID,
+		Sender:   sender,
+		Receiver: receiver,
+		Amount:   amount,
+		Phase:    paxos.TwoPCPhaseCommit,
 	}); err != nil {
 		p.logger.Printf("[2PC][%s] CommitTx FAILED: %v", p.nodeID, err)
 		// Spec just says rpc returns Empty; we surface failures by log / retry.
@@ -120,6 +139,7 @@ func (p *Participant) CommitTx(
 }
 
 // Phase 2: Abort
+// This runs Paxos consensus to replicate the abort decision across the cluster.
 func (p *Participant) AbortTx(
 	ctx context.Context,
 	req *api.AbortTxReq,
@@ -128,9 +148,25 @@ func (p *Participant) AbortTx(
 	txID := req.GetTxId().GetId()
 	p.logger.Printf("[2PC][%s] AbortTx id=%s", p.nodeID, txID)
 
-	if err := p.replica.Run2PCDecide(ctx, &paxos.TwoPCTx{
-		TxID:  txID,
-		Phase: paxos.TwoPCPhaseAbort,
+	// Get the transaction details from our stored state.
+	p.mu.Lock()
+	st, ok := p.txStates[txID]
+	var sender, receiver string
+	var amount int64
+	if ok && st.op != nil {
+		sender = st.op.GetSender()
+		receiver = st.op.GetReceiver()
+		amount = int64(st.op.GetAmount())
+	}
+	p.mu.Unlock()
+
+	// Run Paxos consensus for the abort phase.
+	if err := p.replica.Propose2PC(ctx, &paxos.TwoPCTx{
+		TxID:     txID,
+		Sender:   sender,
+		Receiver: receiver,
+		Amount:   amount,
+		Phase:    paxos.TwoPCPhaseAbort,
 	}); err != nil {
 		p.logger.Printf("[2PC][%s] AbortTx FAILED: %v", p.nodeID, err)
 	}

@@ -4,6 +4,7 @@ package paxos
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -106,6 +107,45 @@ type lockEntry struct {
 	sender   string
 	receiver string
 	amount   int64
+}
+
+// Magic prefix to identify 2PC log entries (vs normal ClientReq)
+const twoPCMagicPrefix = "2PC:"
+
+// TwoPCLogEntry is what gets serialized into the Paxos log for 2PC operations.
+type TwoPCLogEntry struct {
+	TxID     string     `json:"tx_id"`
+	Sender   string     `json:"sender"`
+	Receiver string     `json:"receiver"`
+	Amount   int64      `json:"amount"`
+	Phase    TwoPCPhase `json:"phase"`
+}
+
+// marshal2PCEntry serializes a 2PC log entry with a magic prefix.
+func marshal2PCEntry(entry *TwoPCLogEntry) []byte {
+	data, _ := json.Marshal(entry)
+	return append([]byte(twoPCMagicPrefix), data...)
+}
+
+// unmarshal2PCEntry checks if the bytes are a 2PC entry and deserializes it.
+// Returns nil if not a 2PC entry.
+func unmarshal2PCEntry(b []byte) *TwoPCLogEntry {
+	if len(b) <= len(twoPCMagicPrefix) {
+		return nil
+	}
+	if string(b[:len(twoPCMagicPrefix)]) != twoPCMagicPrefix {
+		return nil
+	}
+	var entry TwoPCLogEntry
+	if err := json.Unmarshal(b[len(twoPCMagicPrefix):], &entry); err != nil {
+		return nil
+	}
+	return &entry
+}
+
+// is2PCEntry checks if the log value is a 2PC entry.
+func is2PCEntry(b []byte) bool {
+	return len(b) > len(twoPCMagicPrefix) && string(b[:len(twoPCMagicPrefix)]) == twoPCMagicPrefix
 }
 
 func newReplicaCore(id, addr string, peers []string, dataDir string, gate *Gate) *Replica {
@@ -269,9 +309,23 @@ func (r *Replica) applyOnceLocked(cr *api.ClientReq, s uint64) {
 		r.accounts[from] = fromBal - int64(amt)
 		r.accounts[to] = r.accounts[to] + int64(amt)
 		success = true
+
+		// Track modified accounts on ALL replicas (not just leader)
+		// so PrintDB works consistently across the cluster.
+		if from != "" {
+			r.modifiedAccounts[from] = true
+		}
+		if to != "" {
+			r.modifiedAccounts[to] = true
+		}
 	} else {
 		success = false
 	}
+
+	// Release intra-shard locks after execution.
+	// Lock key for intra-shard is "intra:<tau>"
+	intraTxID := fmt.Sprintf("intra:%d", tau)
+	delete(r.locks2PC, intraTxID)
 
 	if slot, ok := r.log[s]; ok && slot != nil {
 		slot.Executed = true
@@ -339,7 +393,10 @@ func (r *Replica) advanceApplyLocked() {
 
 		if !slot.Executed {
 			if len(slot.Val) > 0 {
-				if cr, err := unmarshalVal(slot.Val); err == nil {
+				// Check if this is a 2PC log entry or a regular ClientReq.
+				if is2PCEntry(slot.Val) {
+					r.apply2PCEntryLocked(slot.Val, s)
+				} else if cr, err := unmarshalVal(slot.Val); err == nil {
 					r.applyOnceLocked(cr, s)
 				}
 			}
@@ -347,6 +404,124 @@ func (r *Replica) advanceApplyLocked() {
 		}
 		r.commitIdx = s
 	}
+}
+
+// apply2PCEntryLocked executes a 2PC log entry (prepare/commit/abort).
+// This is called on ALL replicas when the log entry is committed.
+func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
+	entry := unmarshal2PCEntry(val)
+	if entry == nil {
+		lg("2PC", r.id, "evt", "unmarshal_fail", "s", s)
+		return
+	}
+
+	lg("2PC", r.id, "evt", "apply_entry", "txID", entry.TxID, "phase", entry.Phase, "s", s)
+
+	tx := &TwoPCTx{
+		TxID:     entry.TxID,
+		Sender:   entry.Sender,
+		Receiver: entry.Receiver,
+		Amount:   entry.Amount,
+		Phase:    entry.Phase,
+	}
+
+	switch entry.Phase {
+	case TwoPCPhasePrepare:
+		// Apply prepare: check locks and balance, then install lock.
+		if err := r.run2PCPrepareLocked(tx); err != nil {
+			lg("2PC", r.id, "evt", "prepare_apply_fail", "txID", entry.TxID, "err", err)
+		}
+
+	case TwoPCPhaseCommit, TwoPCPhaseAbort:
+		// Apply commit/abort: update balances (commit) or just release lock (abort).
+		if err := r.run2PCDecideLocked(tx); err != nil {
+			lg("2PC", r.id, "evt", "decide_apply_fail", "txID", entry.TxID, "err", err)
+		}
+	}
+}
+
+// run2PCPrepareLocked is the internal prepare logic (called with lock held).
+func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx) error {
+	// Determine which account(s) this replica owns.
+	_, hasSender := r.accounts[tx.Sender]
+	_, hasReceiver := r.accounts[tx.Receiver]
+
+	if !hasSender && !hasReceiver {
+		return fmt.Errorf("this replica owns neither sender nor receiver")
+	}
+
+	// Check for conflicting locks on the account(s) we own.
+	for _, ent := range r.locks2PC {
+		if hasSender {
+			if ent.sender == tx.Sender || ent.receiver == tx.Sender {
+				return fmt.Errorf("sender record %s is locked by another tx", tx.Sender)
+			}
+		}
+		if hasReceiver {
+			if ent.sender == tx.Receiver || ent.receiver == tx.Receiver {
+				return fmt.Errorf("receiver record %s is locked by another tx", tx.Receiver)
+			}
+		}
+	}
+
+	// If we own the sender (coordinator role), check balance.
+	if hasSender {
+		fromBal := r.accounts[tx.Sender]
+		if fromBal < tx.Amount {
+			return fmt.Errorf("insufficient funds: have %d, need %d", fromBal, tx.Amount)
+		}
+	}
+
+	// Install lock for the account(s) we own.
+	r.locks2PC[tx.TxID] = &lockEntry{
+		sender:   tx.Sender,
+		receiver: tx.Receiver,
+		amount:   tx.Amount,
+	}
+
+	lg("2PC", r.id, "evt", "prepare_applied", "txID", tx.TxID)
+	return nil
+}
+
+// run2PCDecideLocked is the internal commit/abort logic (called with lock held).
+func (r *Replica) run2PCDecideLocked(tx *TwoPCTx) error {
+	ent, ok := r.locks2PC[tx.TxID]
+	if !ok {
+		// Already applied or unknown tx; treat as no-op.
+		return nil
+	}
+
+	// Determine which account(s) this replica owns.
+	_, hasSender := r.accounts[ent.sender]
+	_, hasReceiver := r.accounts[ent.receiver]
+
+	switch tx.Phase {
+	case TwoPCPhaseCommit:
+		// Apply the part of the transfer that this replica owns.
+		if hasSender {
+			// Coordinator: deduct from sender
+			if r.accounts[ent.sender] < ent.amount {
+				delete(r.locks2PC, tx.TxID)
+				return fmt.Errorf("commit with insufficient funds")
+			}
+			r.accounts[ent.sender] -= ent.amount
+			r.modifiedAccounts[ent.sender] = true
+		}
+		if hasReceiver {
+			// Participant: add to receiver
+			r.accounts[ent.receiver] += ent.amount
+			r.modifiedAccounts[ent.receiver] = true
+		}
+		lg("2PC", r.id, "evt", "commit_applied", "txID", tx.TxID,
+			"sender", ent.sender, "receiver", ent.receiver, "amount", ent.amount)
+
+	case TwoPCPhaseAbort:
+		// Do nothing to balances; just release lock.
+		lg("2PC", r.id, "evt", "abort_applied", "txID", tx.TxID)
+	}
+
+	delete(r.locks2PC, tx.TxID)
+	return nil
 }
 
 func (r *Replica) resolveLeader() (string, bool) {
@@ -553,8 +728,10 @@ func (r *Replica) SetShardRange(ctx context.Context, req *api.ShardRange) (*empt
 	return &emptypb.Empty{}, nil
 }
 
-// Run2PCPrepare is called by the local TwoPCParticipant when we receive PrepareTx.
-// It checks for conflicting locks + sufficient balance and installs a lock.
+// Run2PCPrepare is called during 2PC prepare phase.
+// - Coordinator (sender's shard): checks sender balance + locks sender
+// - Participant (receiver's shard): locks receiver only
+// The function auto-detects role based on which account exists in this replica.
 func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	if tx.Phase != TwoPCPhasePrepare {
 		return fmt.Errorf("Run2PCPrepare: expected PREPARE phase")
@@ -563,21 +740,38 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// 1) Check for conflicts with existing locks.
+	// Determine which account(s) this replica owns.
+	_, hasSender := r.accounts[tx.Sender]
+	_, hasReceiver := r.accounts[tx.Receiver]
+
+	if !hasSender && !hasReceiver {
+		return fmt.Errorf("this replica owns neither sender nor receiver")
+	}
+
+	// 1) Check for conflicting locks on the account(s) we own.
 	for _, ent := range r.locks2PC {
-		if ent.sender == tx.Sender || ent.receiver == tx.Sender ||
-			ent.sender == tx.Receiver || ent.receiver == tx.Receiver {
-			return fmt.Errorf("record locked by another tx")
+		if hasSender {
+			if ent.sender == tx.Sender || ent.receiver == tx.Sender {
+				return fmt.Errorf("sender record %s is locked by another tx", tx.Sender)
+			}
+		}
+		if hasReceiver {
+			if ent.sender == tx.Receiver || ent.receiver == tx.Receiver {
+				return fmt.Errorf("receiver record %s is locked by another tx", tx.Receiver)
+			}
 		}
 	}
 
-	// 2) Check sender balance.
-	// fromBal := r.accounts[tx.Sender]
-	// if fromBal < tx.Amount {
-	// 	return fmt.Errorf("insufficient funds")
-	// }
+	// 2) If we own the sender (coordinator role), check balance.
+	if hasSender {
+		fromBal := r.accounts[tx.Sender]
+		if fromBal < tx.Amount {
+			return fmt.Errorf("insufficient funds: have %d, need %d", fromBal, tx.Amount)
+		}
+	}
 
-	// 3) Install lock & stage the operation (no balance change yet).
+	// 3) Install lock for the account(s) we own.
+	//    We store both in lockEntry but only the owned ones matter for conflict detection.
 	r.locks2PC[tx.TxID] = &lockEntry{
 		sender:   tx.Sender,
 		receiver: tx.Receiver,
@@ -588,6 +782,9 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 }
 
 // Run2PCDecide applies COMMIT/ABORT for a prepared 2PC tx.
+// - Coordinator (sender's shard): deducts from sender on commit
+// - Participant (receiver's shard): adds to receiver on commit
+// The function auto-detects role based on which account exists in this replica.
 func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -598,26 +795,152 @@ func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 		return nil
 	}
 
+	// Determine which account(s) this replica owns.
+	_, hasSender := r.accounts[ent.sender]
+	_, hasReceiver := r.accounts[ent.receiver]
+
 	switch tx.Phase {
 	case TwoPCPhaseCommit:
-		// Apply staged transfer atomically.
-		if r.accounts[ent.sender] < ent.amount {
-			delete(r.locks2PC, tx.TxID)
-			return fmt.Errorf("commit with insufficient funds")
+		// Apply the part of the transfer that this replica owns.
+		if hasSender {
+			// Coordinator: deduct from sender
+			if r.accounts[ent.sender] < ent.amount {
+				delete(r.locks2PC, tx.TxID)
+				return fmt.Errorf("commit with insufficient funds")
+			}
+			r.accounts[ent.sender] -= ent.amount
+			r.modifiedAccounts[ent.sender] = true
 		}
-		r.accounts[ent.sender] -= ent.amount
-		r.accounts[ent.receiver] += ent.amount
-
-		// mark as modified for PrintDB.
-		r.modifiedAccounts[ent.sender] = true
-		r.modifiedAccounts[ent.receiver] = true
+		if hasReceiver {
+			// Participant: add to receiver
+			r.accounts[ent.receiver] += ent.amount
+			r.modifiedAccounts[ent.receiver] = true
+		}
 
 	case TwoPCPhaseAbort:
 		// Do nothing to balances; just release lock.
+		// (WAL rollback would go here if we had executed anything)
+
 	default:
 		return fmt.Errorf("Run2PCDecide: unexpected phase %v", tx.Phase)
 	}
 
 	delete(r.locks2PC, tx.TxID)
+	return nil
+}
+
+// Propose2PC runs Paxos consensus for a 2PC operation (prepare/commit/abort).
+// This ensures all replicas in the cluster execute the 2PC operation.
+func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
+	lg("2PC", r.id, "evt", "propose_start", "txID", tx.TxID, "phase", tx.Phase)
+
+	// First, run local validation (for prepare phase only).
+	// This ensures we don't waste consensus on an operation that will fail.
+	if tx.Phase == TwoPCPhasePrepare {
+		r.mu.Lock()
+		// Determine which account(s) this replica owns.
+		_, hasSender := r.accounts[tx.Sender]
+		_, hasReceiver := r.accounts[tx.Receiver]
+
+		if !hasSender && !hasReceiver {
+			r.mu.Unlock()
+			return fmt.Errorf("this replica owns neither sender nor receiver")
+		}
+
+		// Check for conflicting locks.
+		for _, ent := range r.locks2PC {
+			if hasSender {
+				if ent.sender == tx.Sender || ent.receiver == tx.Sender {
+					r.mu.Unlock()
+					return fmt.Errorf("sender record %s is locked by another tx", tx.Sender)
+				}
+			}
+			if hasReceiver {
+				if ent.sender == tx.Receiver || ent.receiver == tx.Receiver {
+					r.mu.Unlock()
+					return fmt.Errorf("receiver record %s is locked by another tx", tx.Receiver)
+				}
+			}
+		}
+
+		// Check balance if we own the sender.
+		if hasSender {
+			fromBal := r.accounts[tx.Sender]
+			if fromBal < tx.Amount {
+				r.mu.Unlock()
+				return fmt.Errorf("insufficient funds: have %d, need %d", fromBal, tx.Amount)
+			}
+		}
+		r.mu.Unlock()
+	}
+
+	// Create the 2PC log entry.
+	entry := &TwoPCLogEntry{
+		TxID:     tx.TxID,
+		Sender:   tx.Sender,
+		Receiver: tx.Receiver,
+		Amount:   tx.Amount,
+		Phase:    tx.Phase,
+	}
+	val := marshal2PCEntry(entry)
+
+	// Run Paxos consensus using the same mechanism as normal proposals.
+	// Try fast path first if we're already the leader.
+	r.mu.Lock()
+	isLeader := r.leaderBallot != nil && r.leaderAddr == r.addr
+	b := r.promised
+	s := r.nextSeq
+	r.mu.Unlock()
+
+	if isLeader && b != nil {
+		lg("2PC", r.id, "evt", "fast_path_attempt", "txID", tx.TxID, "s", s)
+		if ok := r.acceptRoundWithLeader(ctx, b, s, val); ok {
+			r.mu.Lock()
+			r.nextSeq++
+			r.mu.Unlock()
+			if ok2 := r.commitRoundWithLeader(ctx, b, s, val); ok2 {
+				lg("2PC", r.id, "evt", "fast_path_success", "txID", tx.TxID, "s", s)
+				return nil
+			}
+		}
+		lg("2PC", r.id, "evt", "fast_path_failed", "txID", tx.TxID)
+	}
+
+	// Fall back to full Paxos proposal.
+	lg("2PC", r.id, "evt", "full_paxos_start", "txID", tx.TxID)
+
+	b, quorum := r.prepareRoundNew(ctx)
+	if b == nil {
+		return fmt.Errorf("2PC prepare failed: no quorum")
+	}
+
+	ok, entries := r.installAndBroadcastNewView(ctx, b, quorum)
+	if !ok {
+		return fmt.Errorf("2PC new-view failed: no quorum")
+	}
+	if err := r.recoverView(ctx, b, entries); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	s = r.nextSeq
+	r.upsertSlotLocked(s)
+	r.nextSeq++
+	r.mu.Unlock()
+
+	lg("2PC", r.id, "evt", "accept_start", "txID", tx.TxID, "s", s)
+	if ok := r.acceptRoundWithLeader(ctx, b, s, val); !ok {
+		return fmt.Errorf("2PC accept failed: no quorum")
+	}
+
+	lg("2PC", r.id, "evt", "commit_start", "txID", tx.TxID, "s", s)
+	r.commitRoundWithLeader(ctx, b, s, val)
+
+	r.mu.Lock()
+	r.leaderBallot = b
+	r.leaderAddr = r.addr
+	r.mu.Unlock()
+
+	lg("2PC", r.id, "evt", "propose_success", "txID", tx.TxID, "phase", tx.Phase)
 	return nil
 }

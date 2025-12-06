@@ -3,6 +3,7 @@ package paxos
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -114,11 +115,9 @@ func (r *Replica) Commit(ctx context.Context, req *api.CommitReq) (*emptypb.Empt
 	r.mu.Unlock()
 	lg("COMMIT", r.id, "evt", "recv", "b", fmtBallot(b), "s", s)
 
-	cr, err := unmarshalVal(req.GetVal())
-	if err != nil && len(req.GetVal()) > 0 {
-		lg("COMMIT", r.id, "evt", "unmarshal_err", "err", err)
-		return &emptypb.Empty{}, nil
-	}
+	// Try to unmarshal as ClientReq for logging purposes only.
+	// Don't return early on error - the value might be a 2PC entry with "2PC:" prefix.
+	cr, _ := unmarshalVal(req.GetVal())
 
 	if la := req.GetLeaderAddr(); la != "" {
 		r.leaderAddr = la
@@ -141,6 +140,7 @@ func (r *Replica) Commit(ctx context.Context, req *api.CommitReq) (*emptypb.Empt
 	r.advanceApplyLocked()
 	r.mu.Unlock()
 
+	// Log based on entry type
 	if cr != nil {
 		lg("COMMIT", r.id, "evt", "applied",
 			"tau", cr.GetTau(),
@@ -148,6 +148,8 @@ func (r *Replica) Commit(ctx context.Context, req *api.CommitReq) (*emptypb.Empt
 			"to", cr.GetTx().GetReceiver(),
 			"amt", cr.GetTx().GetAmount(),
 			"s", s)
+	} else if is2PCEntry(req.GetVal()) {
+		lg("COMMIT", r.id, "evt", "applied_2pc", "s", s)
 	} else {
 		lg("COMMIT", r.id, "evt", "applied_noop", "s", s)
 	}
@@ -168,12 +170,6 @@ func (r *Replica) ClientRequest(ctx context.Context, cr *api.ClientReq) (*api.Cl
 	to := cr.GetTx().GetReceiver()
 
 	r.mu.Lock()
-	if from != "" {
-		r.modifiedAccounts[from] = true
-	}
-	if to != "" {
-		r.modifiedAccounts[to] = true
-	}
 	if _, seen := r.pendingReqs[cr.GetTau()]; !seen {
 		r.pendingReqs[cr.GetTau()] = struct{}{}
 	}
@@ -244,7 +240,34 @@ func (r *Replica) ClientRequest(ctx context.Context, cr *api.ClientReq) (*api.Cl
 	if isLeader {
 		lg("PROP", r.id, "evt", "fast_accept_start", "tau", cr.GetTau())
 
+		// === INTRA-SHARD LOCKING ===
+		// Per protocol: "For each intra-shard transaction (s, r, amt), the leader
+		// needs to ensure that there are no locks on data items s and r.
+		// If data item s or r is already locked, the leader simply skips the transaction."
+		intraTxID := fmt.Sprintf("intra:%d", tau)
+
 		r.mu.Lock()
+		// Check if sender or receiver is locked by another transaction
+		for lockID, ent := range r.locks2PC {
+			if lockID == intraTxID {
+				continue // our own lock from a retry
+			}
+			if ent.sender == from || ent.receiver == from ||
+				ent.sender == to || ent.receiver == to {
+				r.mu.Unlock()
+				lg("CLIENT", r.id, "evt", "skip_locked", "tau", tau, "from", from, "to", to, "blocking_tx", lockID)
+				return r.errResp(cid, tau, "record locked by another transaction", r.leaderAddr), nil
+			}
+		}
+
+		// Acquire locks on both sender and receiver
+		r.locks2PC[intraTxID] = &lockEntry{
+			sender:   from,
+			receiver: to,
+			amount:   int64(cr.GetTx().GetAmount()),
+		}
+		lg("CLIENT", r.id, "evt", "lock_acquired", "tau", tau, "from", from, "to", to)
+
 		b := r.promised
 		s := r.nextSeq
 		r.mu.Unlock()
@@ -267,6 +290,11 @@ func (r *Replica) ClientRequest(ctx context.Context, cr *api.ClientReq) (*api.Cl
 				return r.errResp(cr.ClientId, cr.Tau, r.leaderAddr, "result pending"), nil
 			}
 		}
+
+		// Fast path failed, release lock before falling through to Propose
+		r.mu.Lock()
+		delete(r.locks2PC, intraTxID)
+		r.mu.Unlock()
 		lg("PROP", r.id, "evt", "fast_accept_failed_fallback", "tau", cr.GetTau())
 	}
 
