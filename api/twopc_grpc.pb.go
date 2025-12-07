@@ -11,7 +11,6 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
-	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -32,9 +31,9 @@ const (
 type TwoPCParticipantClient interface {
 	// Phase 1
 	PrepareTx(ctx context.Context, in *PrepareTxReq, opts ...grpc.CallOption) (*PrepareTxResp, error)
-	// Phase 2
-	CommitTx(ctx context.Context, in *CommitTxReq, opts ...grpc.CallOption) (*emptypb.Empty, error)
-	AbortTx(ctx context.Context, in *AbortTxReq, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// Phase 2 - now return ACK responses instead of Empty
+	CommitTx(ctx context.Context, in *CommitTxReq, opts ...grpc.CallOption) (*CommitTxResp, error)
+	AbortTx(ctx context.Context, in *AbortTxReq, opts ...grpc.CallOption) (*AbortTxResp, error)
 	// For debugging / recovery
 	GetTxStatus(ctx context.Context, in *TxStatusReq, opts ...grpc.CallOption) (*TxStatusResp, error)
 }
@@ -57,9 +56,9 @@ func (c *twoPCParticipantClient) PrepareTx(ctx context.Context, in *PrepareTxReq
 	return out, nil
 }
 
-func (c *twoPCParticipantClient) CommitTx(ctx context.Context, in *CommitTxReq, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+func (c *twoPCParticipantClient) CommitTx(ctx context.Context, in *CommitTxReq, opts ...grpc.CallOption) (*CommitTxResp, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(emptypb.Empty)
+	out := new(CommitTxResp)
 	err := c.cc.Invoke(ctx, TwoPCParticipant_CommitTx_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -67,9 +66,9 @@ func (c *twoPCParticipantClient) CommitTx(ctx context.Context, in *CommitTxReq, 
 	return out, nil
 }
 
-func (c *twoPCParticipantClient) AbortTx(ctx context.Context, in *AbortTxReq, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+func (c *twoPCParticipantClient) AbortTx(ctx context.Context, in *AbortTxReq, opts ...grpc.CallOption) (*AbortTxResp, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(emptypb.Empty)
+	out := new(AbortTxResp)
 	err := c.cc.Invoke(ctx, TwoPCParticipant_AbortTx_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -93,9 +92,9 @@ func (c *twoPCParticipantClient) GetTxStatus(ctx context.Context, in *TxStatusRe
 type TwoPCParticipantServer interface {
 	// Phase 1
 	PrepareTx(context.Context, *PrepareTxReq) (*PrepareTxResp, error)
-	// Phase 2
-	CommitTx(context.Context, *CommitTxReq) (*emptypb.Empty, error)
-	AbortTx(context.Context, *AbortTxReq) (*emptypb.Empty, error)
+	// Phase 2 - now return ACK responses instead of Empty
+	CommitTx(context.Context, *CommitTxReq) (*CommitTxResp, error)
+	AbortTx(context.Context, *AbortTxReq) (*AbortTxResp, error)
 	// For debugging / recovery
 	GetTxStatus(context.Context, *TxStatusReq) (*TxStatusResp, error)
 	mustEmbedUnimplementedTwoPCParticipantServer()
@@ -111,10 +110,10 @@ type UnimplementedTwoPCParticipantServer struct{}
 func (UnimplementedTwoPCParticipantServer) PrepareTx(context.Context, *PrepareTxReq) (*PrepareTxResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PrepareTx not implemented")
 }
-func (UnimplementedTwoPCParticipantServer) CommitTx(context.Context, *CommitTxReq) (*emptypb.Empty, error) {
+func (UnimplementedTwoPCParticipantServer) CommitTx(context.Context, *CommitTxReq) (*CommitTxResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CommitTx not implemented")
 }
-func (UnimplementedTwoPCParticipantServer) AbortTx(context.Context, *AbortTxReq) (*emptypb.Empty, error) {
+func (UnimplementedTwoPCParticipantServer) AbortTx(context.Context, *AbortTxReq) (*AbortTxResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AbortTx not implemented")
 }
 func (UnimplementedTwoPCParticipantServer) GetTxStatus(context.Context, *TxStatusReq) (*TxStatusResp, error) {

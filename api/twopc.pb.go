@@ -9,7 +9,6 @@ package api
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	emptypb "google.golang.org/protobuf/types/known/emptypb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -326,6 +325,59 @@ func (x *CommitTxReq) GetTxId() *TxId {
 	return nil
 }
 
+// ACK response for commit - confirms participant has committed
+type CommitTxResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ack           bool                   `protobuf:"varint,1,opt,name=ack,proto3" json:"ack,omitempty"` // true if commit was successful
+	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`  // error message if any
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommitTxResp) Reset() {
+	*x = CommitTxResp{}
+	mi := &file_api_twopc_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommitTxResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommitTxResp) ProtoMessage() {}
+
+func (x *CommitTxResp) ProtoReflect() protoreflect.Message {
+	mi := &file_api_twopc_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommitTxResp.ProtoReflect.Descriptor instead.
+func (*CommitTxResp) Descriptor() ([]byte, []int) {
+	return file_api_twopc_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *CommitTxResp) GetAck() bool {
+	if x != nil {
+		return x.Ack
+	}
+	return false
+}
+
+func (x *CommitTxResp) GetErr() string {
+	if x != nil {
+		return x.Err
+	}
+	return ""
+}
+
 type AbortTxReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TxId          *TxId                  `protobuf:"bytes,1,opt,name=tx_id,json=txId,proto3" json:"tx_id,omitempty"`
@@ -335,7 +387,7 @@ type AbortTxReq struct {
 
 func (x *AbortTxReq) Reset() {
 	*x = AbortTxReq{}
-	mi := &file_api_twopc_proto_msgTypes[5]
+	mi := &file_api_twopc_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -347,7 +399,7 @@ func (x *AbortTxReq) String() string {
 func (*AbortTxReq) ProtoMessage() {}
 
 func (x *AbortTxReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_twopc_proto_msgTypes[5]
+	mi := &file_api_twopc_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -360,7 +412,7 @@ func (x *AbortTxReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbortTxReq.ProtoReflect.Descriptor instead.
 func (*AbortTxReq) Descriptor() ([]byte, []int) {
-	return file_api_twopc_proto_rawDescGZIP(), []int{5}
+	return file_api_twopc_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *AbortTxReq) GetTxId() *TxId {
@@ -368,6 +420,59 @@ func (x *AbortTxReq) GetTxId() *TxId {
 		return x.TxId
 	}
 	return nil
+}
+
+// ACK response for abort - confirms participant has aborted
+type AbortTxResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ack           bool                   `protobuf:"varint,1,opt,name=ack,proto3" json:"ack,omitempty"` // true if abort was successful
+	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`  // error message if any
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AbortTxResp) Reset() {
+	*x = AbortTxResp{}
+	mi := &file_api_twopc_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AbortTxResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AbortTxResp) ProtoMessage() {}
+
+func (x *AbortTxResp) ProtoReflect() protoreflect.Message {
+	mi := &file_api_twopc_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AbortTxResp.ProtoReflect.Descriptor instead.
+func (*AbortTxResp) Descriptor() ([]byte, []int) {
+	return file_api_twopc_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *AbortTxResp) GetAck() bool {
+	if x != nil {
+		return x.Ack
+	}
+	return false
+}
+
+func (x *AbortTxResp) GetErr() string {
+	if x != nil {
+		return x.Err
+	}
+	return ""
 }
 
 type TxStatusReq struct {
@@ -379,7 +484,7 @@ type TxStatusReq struct {
 
 func (x *TxStatusReq) Reset() {
 	*x = TxStatusReq{}
-	mi := &file_api_twopc_proto_msgTypes[6]
+	mi := &file_api_twopc_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -391,7 +496,7 @@ func (x *TxStatusReq) String() string {
 func (*TxStatusReq) ProtoMessage() {}
 
 func (x *TxStatusReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_twopc_proto_msgTypes[6]
+	mi := &file_api_twopc_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -404,7 +509,7 @@ func (x *TxStatusReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TxStatusReq.ProtoReflect.Descriptor instead.
 func (*TxStatusReq) Descriptor() ([]byte, []int) {
-	return file_api_twopc_proto_rawDescGZIP(), []int{6}
+	return file_api_twopc_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *TxStatusReq) GetTxId() *TxId {
@@ -424,7 +529,7 @@ type TxStatusResp struct {
 
 func (x *TxStatusResp) Reset() {
 	*x = TxStatusResp{}
-	mi := &file_api_twopc_proto_msgTypes[7]
+	mi := &file_api_twopc_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -436,7 +541,7 @@ func (x *TxStatusResp) String() string {
 func (*TxStatusResp) ProtoMessage() {}
 
 func (x *TxStatusResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_twopc_proto_msgTypes[7]
+	mi := &file_api_twopc_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -449,7 +554,7 @@ func (x *TxStatusResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TxStatusResp.ProtoReflect.Descriptor instead.
 func (*TxStatusResp) Descriptor() ([]byte, []int) {
-	return file_api_twopc_proto_rawDescGZIP(), []int{7}
+	return file_api_twopc_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *TxStatusResp) GetTxId() *TxId {
@@ -470,7 +575,7 @@ var File_api_twopc_proto protoreflect.FileDescriptor
 
 const file_api_twopc_proto_rawDesc = "" +
 	"\n" +
-	"\x0fapi/twopc.proto\x12\x03api\x1a\x1bgoogle/protobuf/empty.proto\"\x16\n" +
+	"\x0fapi/twopc.proto\x12\x03api\"\x16\n" +
 	"\x04TxId\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"R\n" +
 	"\x04TxOp\x12\x16\n" +
@@ -484,10 +589,16 @@ const file_api_twopc_proto_rawDesc = "" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x10\n" +
 	"\x03err\x18\x02 \x01(\tR\x03err\"-\n" +
 	"\vCommitTxReq\x12\x1e\n" +
-	"\x05tx_id\x18\x01 \x01(\v2\t.api.TxIdR\x04txId\",\n" +
+	"\x05tx_id\x18\x01 \x01(\v2\t.api.TxIdR\x04txId\"2\n" +
+	"\fCommitTxResp\x12\x10\n" +
+	"\x03ack\x18\x01 \x01(\bR\x03ack\x12\x10\n" +
+	"\x03err\x18\x02 \x01(\tR\x03err\",\n" +
 	"\n" +
 	"AbortTxReq\x12\x1e\n" +
-	"\x05tx_id\x18\x01 \x01(\v2\t.api.TxIdR\x04txId\"-\n" +
+	"\x05tx_id\x18\x01 \x01(\v2\t.api.TxIdR\x04txId\"1\n" +
+	"\vAbortTxResp\x12\x10\n" +
+	"\x03ack\x18\x01 \x01(\bR\x03ack\x12\x10\n" +
+	"\x03err\x18\x02 \x01(\tR\x03err\"-\n" +
 	"\vTxStatusReq\x12\x1e\n" +
 	"\x05tx_id\x18\x01 \x01(\v2\t.api.TxIdR\x04txId\"R\n" +
 	"\fTxStatusResp\x12\x1e\n" +
@@ -499,11 +610,11 @@ const file_api_twopc_proto_rawDesc = "" +
 	"\vTX_PREPARED\x10\x01\x12\x10\n" +
 	"\fTX_COMMITTED\x10\x02\x12\x0e\n" +
 	"\n" +
-	"TX_ABORTED\x10\x032\xe4\x01\n" +
+	"TX_ABORTED\x10\x032\xd9\x01\n" +
 	"\x10TwoPCParticipant\x122\n" +
-	"\tPrepareTx\x12\x11.api.PrepareTxReq\x1a\x12.api.PrepareTxResp\x124\n" +
-	"\bCommitTx\x12\x10.api.CommitTxReq\x1a\x16.google.protobuf.Empty\x122\n" +
-	"\aAbortTx\x12\x0f.api.AbortTxReq\x1a\x16.google.protobuf.Empty\x122\n" +
+	"\tPrepareTx\x12\x11.api.PrepareTxReq\x1a\x12.api.PrepareTxResp\x12/\n" +
+	"\bCommitTx\x12\x10.api.CommitTxReq\x1a\x11.api.CommitTxResp\x12,\n" +
+	"\aAbortTx\x12\x0f.api.AbortTxReq\x1a\x10.api.AbortTxResp\x122\n" +
 	"\vGetTxStatus\x12\x10.api.TxStatusReq\x1a\x11.api.TxStatusRespB4Z2github.com/nanipunepalle/2pc-nanipunepalle/api;apib\x06proto3"
 
 var (
@@ -519,7 +630,7 @@ func file_api_twopc_proto_rawDescGZIP() []byte {
 }
 
 var file_api_twopc_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_api_twopc_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_api_twopc_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_api_twopc_proto_goTypes = []any{
 	(TxState)(0),          // 0: api.TxState
 	(*TxId)(nil),          // 1: api.TxId
@@ -527,10 +638,11 @@ var file_api_twopc_proto_goTypes = []any{
 	(*PrepareTxReq)(nil),  // 3: api.PrepareTxReq
 	(*PrepareTxResp)(nil), // 4: api.PrepareTxResp
 	(*CommitTxReq)(nil),   // 5: api.CommitTxReq
-	(*AbortTxReq)(nil),    // 6: api.AbortTxReq
-	(*TxStatusReq)(nil),   // 7: api.TxStatusReq
-	(*TxStatusResp)(nil),  // 8: api.TxStatusResp
-	(*emptypb.Empty)(nil), // 9: google.protobuf.Empty
+	(*CommitTxResp)(nil),  // 6: api.CommitTxResp
+	(*AbortTxReq)(nil),    // 7: api.AbortTxReq
+	(*AbortTxResp)(nil),   // 8: api.AbortTxResp
+	(*TxStatusReq)(nil),   // 9: api.TxStatusReq
+	(*TxStatusResp)(nil),  // 10: api.TxStatusResp
 }
 var file_api_twopc_proto_depIdxs = []int32{
 	1,  // 0: api.PrepareTxReq.tx_id:type_name -> api.TxId
@@ -542,12 +654,12 @@ var file_api_twopc_proto_depIdxs = []int32{
 	0,  // 6: api.TxStatusResp.state:type_name -> api.TxState
 	3,  // 7: api.TwoPCParticipant.PrepareTx:input_type -> api.PrepareTxReq
 	5,  // 8: api.TwoPCParticipant.CommitTx:input_type -> api.CommitTxReq
-	6,  // 9: api.TwoPCParticipant.AbortTx:input_type -> api.AbortTxReq
-	7,  // 10: api.TwoPCParticipant.GetTxStatus:input_type -> api.TxStatusReq
+	7,  // 9: api.TwoPCParticipant.AbortTx:input_type -> api.AbortTxReq
+	9,  // 10: api.TwoPCParticipant.GetTxStatus:input_type -> api.TxStatusReq
 	4,  // 11: api.TwoPCParticipant.PrepareTx:output_type -> api.PrepareTxResp
-	9,  // 12: api.TwoPCParticipant.CommitTx:output_type -> google.protobuf.Empty
-	9,  // 13: api.TwoPCParticipant.AbortTx:output_type -> google.protobuf.Empty
-	8,  // 14: api.TwoPCParticipant.GetTxStatus:output_type -> api.TxStatusResp
+	6,  // 12: api.TwoPCParticipant.CommitTx:output_type -> api.CommitTxResp
+	8,  // 13: api.TwoPCParticipant.AbortTx:output_type -> api.AbortTxResp
+	10, // 14: api.TwoPCParticipant.GetTxStatus:output_type -> api.TxStatusResp
 	11, // [11:15] is the sub-list for method output_type
 	7,  // [7:11] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
@@ -566,7 +678,7 @@ func file_api_twopc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_twopc_proto_rawDesc), len(file_api_twopc_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

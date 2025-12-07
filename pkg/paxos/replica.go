@@ -105,9 +105,10 @@ type TwoPCTx struct {
 }
 
 type lockEntry struct {
-	sender   string
-	receiver string
-	amount   int64
+	sender     string
+	receiver   string
+	amount     int64
+	prepareSeq uint64 // Sequence number used for PREPARE (for P/C same-seq protocol)
 }
 
 // WALEntry stores the original state before a 2PC transaction for rollback.
@@ -127,12 +128,14 @@ type WALEntry struct {
 const twoPCMagicPrefix = "2PC:"
 
 // TwoPCLogEntry is what gets serialized into the Paxos log for 2PC operations.
+// Per protocol: PREPARE and COMMIT use the same sequence number 's', distinguished by Phase (P/C marker).
 type TwoPCLogEntry struct {
-	TxID     string     `json:"tx_id"`
-	Sender   string     `json:"sender"`
-	Receiver string     `json:"receiver"`
-	Amount   int64      `json:"amount"`
-	Phase    TwoPCPhase `json:"phase"`
+	TxID       string     `json:"tx_id"`
+	Sender     string     `json:"sender"`
+	Receiver   string     `json:"receiver"`
+	Amount     int64      `json:"amount"`
+	Phase      TwoPCPhase `json:"phase"`
+	PrepareSeq uint64     `json:"prepare_seq"` // Sequence number 's' from PREPARE phase (same for COMMIT)
 }
 
 // marshal2PCEntry serializes a 2PC log entry with a magic prefix.
@@ -430,7 +433,8 @@ func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
 		return
 	}
 
-	lg("2PC", r.id, "evt", "apply_entry", "txID", entry.TxID, "phase", entry.Phase, "s", s)
+	lg("2PC", r.id, "evt", "apply_entry", "txID", entry.TxID, "phase", entry.Phase,
+		"s", s, "prepareSeq", entry.PrepareSeq)
 
 	tx := &TwoPCTx{
 		TxID:     entry.TxID,
@@ -443,7 +447,8 @@ func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
 	switch entry.Phase {
 	case TwoPCPhasePrepare:
 		// Apply prepare: check locks and balance, then install lock.
-		if err := r.run2PCPrepareLocked(tx); err != nil {
+		// Pass PrepareSeq to store in lock entry (for later COMMIT to reference same seq).
+		if err := r.run2PCPrepareLocked(tx, entry.PrepareSeq); err != nil {
 			lg("2PC", r.id, "evt", "prepare_apply_fail", "txID", entry.TxID, "err", err)
 		}
 
@@ -457,7 +462,8 @@ func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
 
 // run2PCPrepareLocked is the internal prepare logic (called with lock held).
 // Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
-func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx) error {
+// prepareSeq is the sequence number 's' used for this PREPARE (stored for COMMIT to reference).
+func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
 	// Determine which account(s) this replica owns.
 	senderBal, hasSender := r.accounts[tx.Sender]
 	recvBal, hasReceiver := r.accounts[tx.Receiver]
@@ -500,10 +506,12 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx) error {
 	}
 
 	// Install lock for the account(s) we own.
+	// Store prepareSeq so COMMIT can reference the same sequence number.
 	r.locks2PC[tx.TxID] = &lockEntry{
-		sender:   tx.Sender,
-		receiver: tx.Receiver,
-		amount:   tx.Amount,
+		sender:     tx.Sender,
+		receiver:   tx.Receiver,
+		amount:     tx.Amount,
+		prepareSeq: prepareSeq,
 	}
 
 	// EXECUTE the transaction (per protocol: execute during PREPARE).
@@ -516,7 +524,7 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx) error {
 
 	lg("2PC", r.id, "evt", "prepare_applied", "txID", tx.TxID,
 		"hasSender", hasSender, "hasReceiver", hasReceiver,
-		"senderBal", senderBal, "recvBal", recvBal)
+		"senderBal", senderBal, "recvBal", recvBal, "prepareSeq", prepareSeq)
 	return nil
 }
 
@@ -840,10 +848,13 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 		"oldSenderBal", senderBal, "oldRecvBal", recvBal)
 
 	// 4) Install lock for the account(s) we own.
+	// Note: prepareSeq is 0 here since this function is called directly (not via Paxos).
+	// The main flow uses Propose2PC which sets prepareSeq properly.
 	r.locks2PC[tx.TxID] = &lockEntry{
-		sender:   tx.Sender,
-		receiver: tx.Receiver,
-		amount:   tx.Amount,
+		sender:     tx.Sender,
+		receiver:   tx.Receiver,
+		amount:     tx.Amount,
+		prepareSeq: 0,
 	}
 
 	// 5) EXECUTE the transaction (per protocol: execute during PREPARE).
@@ -926,8 +937,11 @@ func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 
 // Propose2PC runs Paxos consensus for a 2PC operation (prepare/commit/abort).
 // This ensures all replicas in the cluster execute the 2PC operation.
+// Per protocol: PREPARE and COMMIT use the same sequence number 's', distinguished by P/C marker.
 func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 	lg("2PC", r.id, "evt", "propose_start", "txID", tx.TxID, "phase", tx.Phase)
+
+	var prepareSeq uint64
 
 	// First, run local validation (for prepare phase only).
 	// This ensures we don't waste consensus on an operation that will fail.
@@ -967,17 +981,14 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 			}
 		}
 		r.mu.Unlock()
+	} else {
+		// For COMMIT/ABORT: look up the PrepareSeq from the lock entry
+		r.mu.Lock()
+		if lockEnt, ok := r.locks2PC[tx.TxID]; ok {
+			prepareSeq = lockEnt.prepareSeq
+		}
+		r.mu.Unlock()
 	}
-
-	// Create the 2PC log entry.
-	entry := &TwoPCLogEntry{
-		TxID:     tx.TxID,
-		Sender:   tx.Sender,
-		Receiver: tx.Receiver,
-		Amount:   tx.Amount,
-		Phase:    tx.Phase,
-	}
-	val := marshal2PCEntry(entry)
 
 	// Run Paxos consensus using the same mechanism as normal proposals.
 	// Try fast path first if we're already the leader.
@@ -987,14 +998,30 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 	s := r.nextSeq
 	r.mu.Unlock()
 
+	// For PREPARE, we'll use 's' as the PrepareSeq
+	if tx.Phase == TwoPCPhasePrepare {
+		prepareSeq = s
+	}
+
+	// Create the 2PC log entry with PrepareSeq
+	entry := &TwoPCLogEntry{
+		TxID:       tx.TxID,
+		Sender:     tx.Sender,
+		Receiver:   tx.Receiver,
+		Amount:     tx.Amount,
+		Phase:      tx.Phase,
+		PrepareSeq: prepareSeq, // Same 's' for both PREPARE and COMMIT
+	}
+	val := marshal2PCEntry(entry)
+
 	if isLeader && b != nil {
-		lg("2PC", r.id, "evt", "fast_path_attempt", "txID", tx.TxID, "s", s)
+		lg("2PC", r.id, "evt", "fast_path_attempt", "txID", tx.TxID, "s", s, "prepareSeq", prepareSeq)
 		if ok := r.acceptRoundWithLeader(ctx, b, s, val); ok {
 			r.mu.Lock()
 			r.nextSeq++
 			r.mu.Unlock()
 			if ok2 := r.commitRoundWithLeader(ctx, b, s, val); ok2 {
-				lg("2PC", r.id, "evt", "fast_path_success", "txID", tx.TxID, "s", s)
+				lg("2PC", r.id, "evt", "fast_path_success", "txID", tx.TxID, "s", s, "prepareSeq", prepareSeq)
 				return nil
 			}
 		}
@@ -1019,16 +1046,22 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 
 	r.mu.Lock()
 	s = r.nextSeq
+	// For PREPARE via full path, update prepareSeq to the actual slot used
+	if tx.Phase == TwoPCPhasePrepare {
+		prepareSeq = s
+		entry.PrepareSeq = s
+		val = marshal2PCEntry(entry)
+	}
 	r.upsertSlotLocked(s)
 	r.nextSeq++
 	r.mu.Unlock()
 
-	lg("2PC", r.id, "evt", "accept_start", "txID", tx.TxID, "s", s)
+	lg("2PC", r.id, "evt", "accept_start", "txID", tx.TxID, "s", s, "prepareSeq", prepareSeq)
 	if ok := r.acceptRoundWithLeader(ctx, b, s, val); !ok {
 		return fmt.Errorf("2PC accept failed: no quorum")
 	}
 
-	lg("2PC", r.id, "evt", "commit_start", "txID", tx.TxID, "s", s)
+	lg("2PC", r.id, "evt", "commit_start", "txID", tx.TxID, "s", s, "prepareSeq", prepareSeq)
 	r.commitRoundWithLeader(ctx, b, s, val)
 
 	r.mu.Lock()
@@ -1036,6 +1069,6 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 	r.leaderAddr = r.addr
 	r.mu.Unlock()
 
-	lg("2PC", r.id, "evt", "propose_success", "txID", tx.TxID, "phase", tx.Phase)
+	lg("2PC", r.id, "evt", "propose_success", "txID", tx.TxID, "phase", tx.Phase, "prepareSeq", prepareSeq)
 	return nil
 }

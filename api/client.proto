@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package api;
 
-import "google/protobuf/empty.proto";
-
 option go_package = "github.com/nanipunepalle/2pc-nanipunepalle/api;api";
 
 message BalanceReq {

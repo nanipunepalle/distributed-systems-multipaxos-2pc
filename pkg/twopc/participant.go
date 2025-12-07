@@ -9,7 +9,6 @@ import (
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/paxos"
-	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type Config struct {
@@ -97,10 +96,11 @@ func (p *Participant) PrepareTx(
 
 // Phase 2: Commit
 // This runs Paxos consensus to replicate the commit decision across the cluster.
+// Returns ACK to coordinator after consensus is achieved.
 func (p *Participant) CommitTx(
 	ctx context.Context,
 	req *api.CommitTxReq,
-) (*emptypb.Empty, error) {
+) (*api.CommitTxResp, error) {
 
 	txID := req.GetTxId().GetId()
 	p.logger.Printf("[2PC][%s] CommitTx id=%s", p.nodeID, txID)
@@ -126,7 +126,11 @@ func (p *Participant) CommitTx(
 		Phase:    paxos.TwoPCPhaseCommit,
 	}); err != nil {
 		p.logger.Printf("[2PC][%s] CommitTx FAILED: %v", p.nodeID, err)
-		// Spec just says rpc returns Empty; we surface failures by log / retry.
+		// Return ACK with error - coordinator may retry
+		return &api.CommitTxResp{
+			Ack: false,
+			Err: fmt.Sprintf("commit consensus failed: %v", err),
+		}, nil
 	}
 
 	p.mu.Lock()
@@ -135,15 +139,17 @@ func (p *Participant) CommitTx(
 	}
 	p.mu.Unlock()
 
-	return &emptypb.Empty{}, nil
+	p.logger.Printf("[2PC][%s] CommitTx ACK sent for id=%s", p.nodeID, txID)
+	return &api.CommitTxResp{Ack: true}, nil
 }
 
 // Phase 2: Abort
 // This runs Paxos consensus to replicate the abort decision across the cluster.
+// Returns ACK to coordinator after consensus is achieved.
 func (p *Participant) AbortTx(
 	ctx context.Context,
 	req *api.AbortTxReq,
-) (*emptypb.Empty, error) {
+) (*api.AbortTxResp, error) {
 
 	txID := req.GetTxId().GetId()
 	p.logger.Printf("[2PC][%s] AbortTx id=%s", p.nodeID, txID)
@@ -169,6 +175,11 @@ func (p *Participant) AbortTx(
 		Phase:    paxos.TwoPCPhaseAbort,
 	}); err != nil {
 		p.logger.Printf("[2PC][%s] AbortTx FAILED: %v", p.nodeID, err)
+		// Return ACK with error - coordinator may retry
+		return &api.AbortTxResp{
+			Ack: false,
+			Err: fmt.Sprintf("abort consensus failed: %v", err),
+		}, nil
 	}
 
 	p.mu.Lock()
@@ -177,7 +188,8 @@ func (p *Participant) AbortTx(
 	}
 	p.mu.Unlock()
 
-	return &emptypb.Empty{}, nil
+	p.logger.Printf("[2PC][%s] AbortTx ACK sent for id=%s", p.nodeID, txID)
+	return &api.AbortTxResp{Ack: true}, nil
 }
 
 // Debug / recovery helper

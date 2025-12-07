@@ -4,11 +4,19 @@ package twopc
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/paxos"
 	"google.golang.org/grpc"
+)
+
+const (
+	// Number of times to retry commit/abort if no ACK received
+	maxRetries = 3
+	// Timeout for each commit/abort RPC
+	decisionTimeout = 3 * time.Second
 )
 
 type CoordConfig struct {
@@ -88,6 +96,7 @@ func RunCoordinator2PC(ctx context.Context, cfg CoordConfig) error {
 			Amount:   cfg.Amount,
 			Phase:    paxos.TwoPCPhaseAbort,
 		})
+		// No need to abort participant - they never prepared
 		return fmt.Errorf("participant PrepareTx RPC failed: %w", err)
 	}
 	if !prepResp.GetOk() {
@@ -99,13 +108,15 @@ func RunCoordinator2PC(ctx context.Context, cfg CoordConfig) error {
 			Amount:   cfg.Amount,
 			Phase:    paxos.TwoPCPhaseAbort,
 		})
+		// Participant already knows they rejected, so they should abort themselves.
+		// But send abort with retry to be safe (in case they partially prepared).
+		abortWithRetry(pcli, cfg.TxID)
 		return fmt.Errorf("participant prepare rejected: %s", prepResp.GetErr())
 	}
 
 	// =========================
 	// Phase 2: Commit
 	// =========================
-	decReq := &api.CommitTxReq{TxId: txIDProto(cfg.TxID)}
 
 	// First commit locally (run Paxos consensus).
 	if err := cfg.LocalReplica.Propose2PC(ctx, &paxos.TwoPCTx{
@@ -116,17 +127,70 @@ func RunCoordinator2PC(ctx context.Context, cfg CoordConfig) error {
 		Phase:    paxos.TwoPCPhaseCommit,
 	}); err != nil {
 		// Abort participant if local commit failed.
-		_, _ = pcli.AbortTx(context.Background(), &api.AbortTxReq{TxId: txIDProto(cfg.TxID)})
+		abortWithRetry(pcli, cfg.TxID)
 		return fmt.Errorf("local commit failed: %w", err)
 	}
 
-	// Then commit on receiver shard (they will run Paxos consensus).
-	ctxC, cancelC := context.WithTimeout(ctx, 3*time.Second)
-	defer cancelC()
-	if _, err := pcli.CommitTx(ctxC, decReq); err != nil {
-		// In a real system we'd repair later; for project we just surface error.
-		return fmt.Errorf("participant CommitTx RPC failed: %w", err)
+	// Then commit on receiver shard with retry until ACK received.
+	if err := commitWithRetry(pcli, cfg.TxID); err != nil {
+		return fmt.Errorf("participant CommitTx failed after retries: %w", err)
 	}
 
 	return nil
+}
+
+// commitWithRetry sends commit to participant and retries until ACK is received.
+func commitWithRetry(pcli api.TwoPCParticipantClient, txID string) error {
+	req := &api.CommitTxReq{TxId: txIDProto(txID)}
+
+	for attempt := 1; attempt <= maxRetries; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), decisionTimeout)
+		resp, err := pcli.CommitTx(ctx, req)
+		cancel()
+
+		if err != nil {
+			log.Printf("[2PC-COORD] CommitTx attempt %d/%d failed for tx=%s: %v",
+				attempt, maxRetries, txID, err)
+			continue
+		}
+
+		if resp.GetAck() {
+			log.Printf("[2PC-COORD] CommitTx ACK received for tx=%s on attempt %d", txID, attempt)
+			return nil
+		}
+
+		// ACK=false means consensus failed on participant side, retry
+		log.Printf("[2PC-COORD] CommitTx attempt %d/%d: participant returned ack=false for tx=%s: %s",
+			attempt, maxRetries, txID, resp.GetErr())
+	}
+
+	return fmt.Errorf("no ACK after %d attempts", maxRetries)
+}
+
+// abortWithRetry sends abort to participant and retries until ACK is received.
+func abortWithRetry(pcli api.TwoPCParticipantClient, txID string) error {
+	req := &api.AbortTxReq{TxId: txIDProto(txID)}
+
+	for attempt := 1; attempt <= maxRetries; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), decisionTimeout)
+		resp, err := pcli.AbortTx(ctx, req)
+		cancel()
+
+		if err != nil {
+			log.Printf("[2PC-COORD] AbortTx attempt %d/%d failed for tx=%s: %v",
+				attempt, maxRetries, txID, err)
+			continue
+		}
+
+		if resp.GetAck() {
+			log.Printf("[2PC-COORD] AbortTx ACK received for tx=%s on attempt %d", txID, attempt)
+			return nil
+		}
+
+		// ACK=false means consensus failed on participant side, retry
+		log.Printf("[2PC-COORD] AbortTx attempt %d/%d: participant returned ack=false for tx=%s: %s",
+			attempt, maxRetries, txID, resp.GetErr())
+	}
+
+	return fmt.Errorf("no ACK after %d attempts", maxRetries)
 }

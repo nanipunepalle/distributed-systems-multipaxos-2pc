@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package api;
 
-import "google/protobuf/empty.proto";
-
 option go_package = "github.com/nanipunepalle/2pc-nanipunepalle/api;api";
 
 message TxId {
@@ -37,8 +35,20 @@ message CommitTxReq {
   TxId tx_id = 1;
 }
 
+// ACK response for commit - confirms participant has committed
+message CommitTxResp {
+  bool   ack = 1;   // true if commit was successful
+  string err = 2;   // error message if any
+}
+
 message AbortTxReq {
   TxId tx_id = 1;
+}
+
+// ACK response for abort - confirms participant has aborted
+message AbortTxResp {
+  bool   ack = 1;   // true if abort was successful
+  string err = 2;   // error message if any
 }
 
 message TxStatusReq {
@@ -53,9 +63,9 @@ service TwoPCParticipant {
   // Phase 1
   rpc PrepareTx(PrepareTxReq) returns (PrepareTxResp);
 
-  // Phase 2
-  rpc CommitTx(CommitTxReq) returns (google.protobuf.Empty);
-  rpc AbortTx(AbortTxReq)   returns (google.protobuf.Empty);
+  // Phase 2 - now return ACK responses instead of Empty
+  rpc CommitTx(CommitTxReq) returns (CommitTxResp);
+  rpc AbortTx(AbortTxReq)   returns (AbortTxResp);
 
   // For debugging / recovery
   rpc GetTxStatus(TxStatusReq) returns (TxStatusResp);
