@@ -16,9 +16,10 @@ import (
 )
 
 type ClientConfig struct {
-	Bootstrap []string          `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
-	ShardMap  map[string]int    `json:"shard_map"` // account→shard (or prefix→shard)
-	Nodes     map[string]string `json:"nodes"`
+	Bootstrap []string            `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
+	ShardMap  map[string]int      `json:"shard_map"` // account→shard (or prefix→shard)
+	Nodes     map[string]string   `json:"nodes"`
+	Clusters  map[string][]string `json:"clusters"` // shardID ("1") -> [addr1, addr2, addr3]
 }
 
 func main() {
@@ -123,13 +124,43 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 	return 0
 }
 
-// bootstrapForAccount returns a slice of addresses where the first element
-// is the preferred bootstrap for that account's shard (if known),
-// followed by the remaining bootstraps as fallback.
+// bootstrapForAccount returns a slice of addresses for the account's shard.
+// It returns ALL nodes in the cluster (not just bootstrap) to enable failover
+// when the leader is unavailable.
 func bootstrapForAccount(cfg ClientConfig, acc string) []string {
 	shardID := shardForAccount(cfg, acc)
-	if shardID <= 0 || shardID > len(cfg.Bootstrap) {
-		// unknown shard or out of range → just use all bootstrap nodes as-is
+	if shardID <= 0 {
+		// unknown shard → just use all bootstrap nodes as-is
+		return cfg.Bootstrap
+	}
+
+	// Get all nodes in this shard's cluster
+	shardKey := strconv.Itoa(shardID)
+	clusterNodes, ok := cfg.Clusters[shardKey]
+	if ok && len(clusterNodes) > 0 {
+		// Return all nodes in the cluster, with bootstrap first
+		out := make([]string, 0, len(clusterNodes))
+		bootstrap := ""
+		if shardID <= len(cfg.Bootstrap) {
+			bootstrap = cfg.Bootstrap[shardID-1]
+		}
+
+		// Add bootstrap first if it exists
+		if bootstrap != "" {
+			out = append(out, bootstrap)
+		}
+
+		// Add other cluster nodes
+		for _, addr := range clusterNodes {
+			if addr != bootstrap {
+				out = append(out, addr)
+			}
+		}
+		return out
+	}
+
+	// Fallback to old behavior if clusters not defined
+	if shardID > len(cfg.Bootstrap) {
 		return cfg.Bootstrap
 	}
 

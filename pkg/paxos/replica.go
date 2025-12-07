@@ -562,6 +562,11 @@ func (r *Replica) SetSilence(ctx context.Context, req *api.SilenceReq) (*emptypb
 	r.gate.SetSilenced(req.GetEnable())
 	if r.silenced {
 		r.leaderAddr = ""
+		// Per protocol: "you must stop the failed node's timer; otherwise,
+		// it will continue running, leading to an increased ballot number"
+		r.stopElectionTimerLocked()
+		// Clear pending requests so timer won't restart
+		r.pendingReqs = make(map[int64]struct{})
 	}
 	r.mu.Unlock()
 

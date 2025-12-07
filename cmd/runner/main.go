@@ -23,9 +23,10 @@ import (
 // ---------------------------
 
 type ClientConfig struct {
-	Bootstrap []string          `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
-	ShardMap  map[string]int    `json:"shard_map"` // account→shard (or prefix→shard)
-	Nodes     map[string]string `json:"nodes"`     // nodeID ("n1") -> addr ("localhost:9001")
+	Bootstrap []string            `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
+	ShardMap  map[string]int      `json:"shard_map"` // account→shard (or prefix→shard)
+	Nodes     map[string]string   `json:"nodes"`     // nodeID ("n1") -> addr ("localhost:9001")
+	Clusters  map[string][]string `json:"clusters"`  // shardID ("1") -> [addr1, addr2, addr3]
 }
 
 // shardForAccount returns shard id for a given account.
@@ -68,13 +69,43 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 	return 0
 }
 
-// bootstrapForAccount returns a slice of addresses where the first element
-// is the preferred bootstrap for that account's shard (if known),
-// followed by the remaining bootstraps as fallback.
+// bootstrapForAccount returns a slice of addresses for the account's shard.
+// It returns ALL nodes in the cluster (not just bootstrap) to enable failover
+// when the leader is unavailable.
 func bootstrapForAccount(cfg ClientConfig, acc string) []string {
 	shardID := shardForAccount(cfg, acc)
-	if shardID <= 0 || shardID > len(cfg.Bootstrap) {
-		// unknown shard or out of range → just use all bootstrap nodes as-is
+	if shardID <= 0 {
+		// unknown shard → just use all bootstrap nodes as-is
+		return cfg.Bootstrap
+	}
+
+	// Get all nodes in this shard's cluster
+	shardKey := strconv.Itoa(shardID)
+	clusterNodes, ok := cfg.Clusters[shardKey]
+	if ok && len(clusterNodes) > 0 {
+		// Return all nodes in the cluster, with bootstrap first
+		out := make([]string, 0, len(clusterNodes))
+		bootstrap := ""
+		if shardID <= len(cfg.Bootstrap) {
+			bootstrap = cfg.Bootstrap[shardID-1]
+		}
+
+		// Add bootstrap first if it exists
+		if bootstrap != "" {
+			out = append(out, bootstrap)
+		}
+
+		// Add other cluster nodes
+		for _, addr := range clusterNodes {
+			if addr != bootstrap {
+				out = append(out, addr)
+			}
+		}
+		return out
+	}
+
+	// Fallback to old behavior if clusters not defined
+	if shardID > len(cfg.Bootstrap) {
 		return cfg.Bootstrap
 	}
 
@@ -158,6 +189,26 @@ func parseFailRecover(cmd string) (string, string, bool) {
 	return kind, inner, true
 }
 
+// parseBalanceQuery parses "(account)" format for read-only balance queries.
+// Returns (account, ok).
+func parseBalanceQuery(cmd string) (string, bool) {
+	s := strings.TrimSpace(cmd)
+	if !strings.HasPrefix(s, "(") || !strings.HasSuffix(s, ")") {
+		return "", false
+	}
+	inner := strings.Trim(s, "()")
+	parts := strings.Split(inner, ",")
+	// Balance query has exactly 1 part (just the account)
+	if len(parts) != 1 {
+		return "", false
+	}
+	account := strings.TrimSpace(parts[0])
+	if account == "" {
+		return "", false
+	}
+	return account, true
+}
+
 // ---------------------------
 // gRPC helpers (BankService)
 // ---------------------------
@@ -184,6 +235,64 @@ func sendTransferRPC(addr string, req *api.TransferReq) (*api.TransferResp, stri
 	return resp, "", nil
 }
 
+func sendBalanceRPC(addr string, req *api.BalanceReq) (*api.BalanceResp, string, error) {
+	conn, err := grpc.Dial(addr, grpc.WithInsecure())
+	if err != nil {
+		return nil, "", fmt.Errorf("dial: %w", err)
+	}
+	defer conn.Close()
+
+	client := api.NewBankServiceClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	resp, err := client.Balance(ctx, req)
+	if err != nil {
+		return nil, "", err
+	}
+
+	// If leader_addr is given and different → redirect
+	if resp.LeaderAddr != "" && resp.LeaderAddr != addr {
+		return resp, resp.LeaderAddr, nil
+	}
+	return resp, "", nil
+}
+
+func doBalance(cfg ClientConfig, account string) {
+	req := &api.BalanceReq{
+		Account: account,
+	}
+
+	// Route based on which shard owns this account
+	addrs := bootstrapForAccount(cfg, account)
+	log.Printf("[BAL] account=%s shard=%d targets=%v",
+		account, shardForAccount(cfg, account), addrs)
+
+	for _, addr := range addrs {
+		resp, redirect, err := sendBalanceRPC(addr, req)
+		if err != nil {
+			log.Printf("[BAL] error contacting %s: %v", addr, err)
+			continue
+		}
+
+		if redirect != "" {
+			log.Printf("[BAL] redirect to leader %s", redirect)
+			resp, _, err = sendBalanceRPC(redirect, req)
+			if err != nil {
+				log.Printf("[BAL] redirect failed: %v", err)
+				continue
+			}
+		}
+
+		// Print the balance result
+		fmt.Printf("PrintBalance(%s); Output: %s : %d\n", account, addr, resp.Balance)
+		log.Printf("[BAL] account=%s balance=%d via %s", account, resp.Balance, addr)
+		return
+	}
+
+	log.Printf("[BAL] all bootstrap nodes failed for account %s", account)
+}
+
 func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string, amt int32) {
 	req := &api.TransferReq{
 		ClientId: clientID,
@@ -198,10 +307,12 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 	log.Printf("[XFER] tx=(%s -> %s amt=%d) tau=%d senderShard=%d targets=%v",
 		s, r, amt, tau, shardForAccount(cfg, s), addrs)
 
+	var lastErr string
 	for _, addr := range addrs {
 		resp, redirect, err := sendTransferRPC(addr, req)
 		if err != nil {
 			log.Printf("[XFER] error contacting %s: %v", addr, err)
+			lastErr = err.Error()
 			continue
 		}
 
@@ -210,19 +321,36 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 			resp, _, err = sendTransferRPC(redirect, req)
 			if err != nil {
 				log.Printf("[XFER] redirect failed: %v", err)
+				lastErr = err.Error()
 				continue
 			}
 		}
 
 		if resp.Ok {
 			log.Printf("[XFER] success tx_id=%s via %s", resp.TxId, addr)
-		} else {
-			log.Printf("[XFER] failed: %s", resp.Err)
+			return // Success - exit
 		}
+
+		// Transaction failed but got a response
+		// If it's a routing error, try next node
+		// If it's a real transaction failure (e.g., insufficient funds), stop retrying
+		errMsg := resp.Err
+		log.Printf("[XFER] node %s responded with error: %s", addr, errMsg)
+
+		// Continue trying if it's a routing/coordination issue
+		if strings.Contains(errMsg, "not coordinator") ||
+			strings.Contains(errMsg, "forward") ||
+			strings.Contains(errMsg, "leader") {
+			lastErr = errMsg
+			continue
+		}
+
+		// Real transaction failure - don't retry
+		log.Printf("[XFER] transaction failed: %s", errMsg)
 		return
 	}
 
-	log.Fatalf("[XFER] all bootstrap nodes failed")
+	log.Printf("[XFER] all nodes failed, last error: %s", lastErr)
 }
 
 // ---------------------------
@@ -259,6 +387,47 @@ func setNodeSilence(cfg ClientConfig, nodeID string, enable bool) {
 		log.Printf("[FR] node %s (%s) FAILED (silenced)", nodeID, addr)
 	} else {
 		log.Printf("[FR] node %s (%s) RECOVERED (unsilenced)", nodeID, addr)
+	}
+}
+
+// getAllNodeIDs returns all node IDs from the config (e.g., ["n1", "n2", ..., "n9"])
+func getAllNodeIDs(cfg ClientConfig) []string {
+	ids := make([]string, 0, len(cfg.Nodes))
+	for id := range cfg.Nodes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// unsilenceAllNodes recovers all nodes (sets silence=false)
+func unsilenceAllNodes(cfg ClientConfig) {
+	log.Printf("[SETUP] Unsilencing all nodes...")
+	for nodeID := range cfg.Nodes {
+		setNodeSilence(cfg, nodeID, false)
+	}
+}
+
+// setupLiveNodes silences nodes NOT in the liveNodes list
+func setupLiveNodes(cfg ClientConfig, liveNodes []string) {
+	// Create a set of live node IDs for quick lookup
+	liveSet := make(map[string]bool)
+	for _, n := range liveNodes {
+		liveSet[n] = true
+	}
+
+	// First, unsilence all nodes
+	log.Printf("[SETUP] Resetting all nodes to live state...")
+	for nodeID := range cfg.Nodes {
+		setNodeSilence(cfg, nodeID, false)
+	}
+
+	// Then, silence nodes NOT in the live list
+	log.Printf("[SETUP] Silencing nodes not in live list: %v", liveNodes)
+	for nodeID := range cfg.Nodes {
+		if !liveSet[nodeID] {
+			setNodeSilence(cfg, nodeID, true)
+		}
 	}
 }
 
@@ -417,13 +586,19 @@ func main() {
 		fmt.Printf("Press Enter when ready to continue... ")
 		_, _ = reader.ReadString('\n')
 
+		// Setup live nodes for this set:
+		// 1. Unsilence all nodes first
+		// 2. Silence nodes NOT in the live nodes list
+		liveNodes := rows[0].LiveNodes
+		setupLiveNodes(cfg, liveNodes)
+
 		// Execute commands in order
 		clientID := fmt.Sprintf("runner-set%d", set)
 		for idx, row := range rows {
 			cmd := row.Command
 			fmt.Printf("[SET %d] Command %d: %s\n", set, idx+1, cmd)
 
-			// Try failure/recovery
+			// Try failure/recovery first (F(n_i) or R(n_i))
 			if kind, nodeID, ok := parseFailRecover(cmd); ok {
 				if kind == "F" {
 					setNodeSilence(cfg, nodeID, true)
@@ -433,15 +608,21 @@ func main() {
 				continue
 			}
 
-			// Try transaction
+			// Try transfer transaction (sender, receiver, amount)
 			from, to, amt, ok := parseTxnCommand(cmd)
-			if !ok {
-				fmt.Printf("[SET %d] WARNING: could not parse command: %s\n", set, cmd)
+			if ok {
+				tau := time.Now().UnixNano()
+				doTransfer(cfg, clientID, tau, from, to, amt)
 				continue
 			}
 
-			tau := time.Now().UnixNano()
-			doTransfer(cfg, clientID, tau, from, to, amt)
+			// Try balance query (account) - single parameter
+			if account, ok := parseBalanceQuery(cmd); ok {
+				doBalance(cfg, account)
+				continue
+			}
+
+			fmt.Printf("[SET %d] WARNING: could not parse command: %s\n", set, cmd)
 		}
 	}
 

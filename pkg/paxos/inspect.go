@@ -76,6 +76,17 @@ func (r *Replica) PrintDB(ctx context.Context, _ *emptypb.Empty) (*api.DBDump, e
 	return &api.DBDump{Pairs: pairs}, nil
 }
 
+// GetBalance returns the balance for a specific account from the accounts map.
+// This is used for read-only balance queries and returns the actual balance,
+// not just modified accounts.
+func (r *Replica) GetBalance(account string) (int64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	bal, exists := r.accounts[account]
+	return bal, exists
+}
+
 func (r *Replica) PrintStatus(ctx context.Context, q *api.SeqQuery) (*api.StatusDump, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

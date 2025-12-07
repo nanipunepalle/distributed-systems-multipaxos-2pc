@@ -9,7 +9,6 @@ import (
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/paxos"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/twopc"
-	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type BankService struct {
@@ -75,34 +74,21 @@ func (b *BankService) Balance(
 		}, nil
 	}
 
-	dump, err := b.replica.PrintDB(ctx, &emptypb.Empty{})
-	if err != nil {
-		b.logger.Printf("[BANK] PrintDB error: %v", err)
+	// Get balance directly from accounts map (not just modified accounts)
+	bal, exists := b.replica.GetBalance(acc)
+	if !exists {
+		// Account doesn't exist in this shard
 		return &api.BalanceResp{
-			Ok:  false,
-			Err: fmt.Sprintf("PrintDB: %v", err),
+			Ok:      true,
+			Balance: 0,
+			Err:     fmt.Sprintf("account %s not found in this shard", acc),
 		}, nil
-	}
-
-	var bal int64
-	found := false
-	for _, p := range dump.Pairs {
-		if p.Account == acc {
-			bal = p.Balance
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		// treat missing as 0 balance
-		bal = 0
 	}
 
 	return &api.BalanceResp{
 		Ok:         true,
 		Balance:    bal,
-		LeaderAddr: b.replica.Addr(), // for now, tell client “talk to me”
+		LeaderAddr: b.replica.Addr(),
 	}, nil
 }
 
@@ -165,7 +151,7 @@ func (b *BankService) Transfer(
 	// -------- Cross-shard: 2PC path --------
 	// Only sender shard acts as coordinator.
 	if sShard != myShard {
-		// just tell client this isn’t the right coordinator
+		// just tell client this isn't the right coordinator
 		return &api.TransferResp{
 			Ok:              false,
 			Err:             "not coordinator shard for sender",
