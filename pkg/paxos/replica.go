@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,7 +54,7 @@ type Replica struct {
 	leaderAddr   string
 
 	appliedTaus map[int64]bool
-	accounts    map[string]int64
+	accStore    *AccountStore // bbolt-based persistent account storage
 
 	modifiedAccounts map[string]bool
 	locks2PC         map[string]*lockEntry
@@ -166,11 +165,20 @@ func is2PCEntry(b []byte) bool {
 }
 
 func newReplicaCore(id, addr string, peers []string, dataDir string, gate *Gate) *Replica {
+	// Initialize bbolt account store
+	accStore, err := NewAccountStore(dataDir, id)
+	if err != nil {
+		lg("BOOT", id, "evt", "account_store_error", "err", err)
+		// Continue without persistent storage (fallback)
+		accStore = nil
+	}
+
 	r := &Replica{
 		id:               id,
 		addr:             addr,
 		peers:            filterOut(peers, addr),
 		appliedTaus:      make(map[int64]bool),
+		accStore:         accStore,
 		clients:          make(map[string]api.PaxosReplicaClient),
 		store:            newDiskStore(dataDir),
 		gate:             gate,
@@ -226,7 +234,23 @@ func NewReplica(cfg Config) (*Replica, error) {
 
 	r := newReplicaCore(cfg.NodeID, cfg.Addr, peerAddrs, dataDir, gate)
 
-	r.accounts = initialAccountsForShard(cfg.ShardID)
+	// Initialize accounts in bbolt for this shard
+	if r.accStore != nil {
+		start, end := shardRange(cfg.ShardID)
+		if start > 0 && end > 0 {
+			// Only init if store is empty (first boot)
+			if r.accStore.Count() == 0 {
+				const initBal int64 = 10
+				if err := r.accStore.InitShard(start, end, initBal); err != nil {
+					lg("BOOT", cfg.NodeID, "evt", "init_shard_error", "err", err)
+				} else {
+					lg("BOOT", cfg.NodeID, "evt", "init_shard_ok", "start", start, "end", end, "count", r.accStore.Count())
+				}
+			} else {
+				lg("BOOT", cfg.NodeID, "evt", "shard_already_init", "count", r.accStore.Count())
+			}
+		}
+	}
 
 	// Optionally remember shardID in Replica if you want:
 	r.shardID = cfg.ShardID
@@ -322,10 +346,11 @@ func (r *Replica) applyOnceLocked(cr *api.ClientReq, s uint64) {
 	amt := cr.GetTx().GetAmount()
 
 	var success bool
-	fromBal := r.accounts[from]
+	fromBal, _ := r.accStore.Get(from)
 	if fromBal >= int64(amt) {
-		r.accounts[from] = fromBal - int64(amt)
-		r.accounts[to] = r.accounts[to] + int64(amt)
+		_ = r.accStore.Set(from, fromBal-int64(amt))
+		toBal, _ := r.accStore.Get(to)
+		_ = r.accStore.Set(to, toBal+int64(amt))
 		success = true
 
 		// Track modified accounts on ALL replicas (not just leader)
@@ -464,9 +489,9 @@ func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
 // Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
 // prepareSeq is the sequence number 's' used for this PREPARE (stored for COMMIT to reference).
 func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
-	// Determine which account(s) this replica owns.
-	senderBal, hasSender := r.accounts[tx.Sender]
-	recvBal, hasReceiver := r.accounts[tx.Receiver]
+	// Determine which account(s) this replica owns (via bbolt).
+	senderBal, hasSender := r.accStore.Get(tx.Sender)
+	recvBal, hasReceiver := r.accStore.Get(tx.Receiver)
 
 	if !hasSender && !hasReceiver {
 		return fmt.Errorf("this replica owns neither sender nor receiver")
@@ -516,10 +541,10 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
 
 	// EXECUTE the transaction (per protocol: execute during PREPARE).
 	if hasSender {
-		r.accounts[tx.Sender] -= tx.Amount
+		_ = r.accStore.Set(tx.Sender, senderBal-tx.Amount)
 	}
 	if hasReceiver {
-		r.accounts[tx.Receiver] += tx.Amount
+		_ = r.accStore.Set(tx.Receiver, recvBal+tx.Amount)
 	}
 
 	lg("2PC", r.id, "evt", "prepare_applied", "txID", tx.TxID,
@@ -562,12 +587,12 @@ func (r *Replica) run2PCDecideLocked(tx *TwoPCTx) error {
 		// Use WAL to ROLLBACK the executed changes from PREPARE phase.
 		if hasWAL {
 			if walEntry.HasSender {
-				r.accounts[walEntry.Sender] = walEntry.OldSenderBal
+				_ = r.accStore.Set(walEntry.Sender, walEntry.OldSenderBal)
 				lg("WAL", r.id, "evt", "abort_rollback_sender", "txID", tx.TxID,
 					"account", walEntry.Sender, "restoredTo", walEntry.OldSenderBal)
 			}
 			if walEntry.HasReceiver {
-				r.accounts[walEntry.Receiver] = walEntry.OldRecvBal
+				_ = r.accStore.Set(walEntry.Receiver, walEntry.OldRecvBal)
 				lg("WAL", r.id, "evt", "abort_rollback_receiver", "txID", tx.TxID,
 					"account", walEntry.Receiver, "restoredTo", walEntry.OldRecvBal)
 			}
@@ -738,55 +763,78 @@ func (r *Replica) ShardID() uint32 {
 	return r.shardID
 }
 
-// initialAccountsForShard builds the initial KV state for a given shard.
-// All accounts start with 10 units.
+// shardRange returns (start, end) account ID range for a shard.
 // Shard 1: 1..3000
 // Shard 2: 3001..6000
 // Shard 3: 6001..9000
-func initialAccountsForShard(shardID uint32) map[string]int64 {
-	const initBal int64 = 10
-	accounts := make(map[string]int64)
-
-	var start, end int
+func shardRange(shardID uint32) (int, int) {
 	switch shardID {
 	case 1:
-		start, end = 1, 3000
+		return 1, 3000
 	case 2:
-		start, end = 3001, 6000
+		return 3001, 6000
 	case 3:
-		start, end = 6001, 9000
+		return 6001, 9000
 	default:
-		// Unknown shard -> empty (you can log or panic if you prefer)
-		return accounts
+		return 0, 0
 	}
+}
 
-	for i := start; i <= end; i++ {
-		key := strconv.Itoa(i)
-		accounts[key] = initBal
+// -------------- Account Store Helper Methods --------------
+
+// getAccount retrieves account balance from bbolt store.
+func (r *Replica) getAccount(accountID string) (int64, bool) {
+	if r.accStore == nil {
+		return 0, false
 	}
-	return accounts
+	return r.accStore.Get(accountID)
+}
+
+// setAccount stores account balance in bbolt store.
+func (r *Replica) setAccount(accountID string, balance int64) {
+	if r.accStore == nil {
+		return
+	}
+	if err := r.accStore.Set(accountID, balance); err != nil {
+		lg("DB", r.id, "evt", "set_account_error", "account", accountID, "err", err)
+	}
+}
+
+// hasAccount checks if an account exists in the store.
+func (r *Replica) hasAccount(accountID string) bool {
+	_, exists := r.getAccount(accountID)
+	return exists
+}
+
+// updateAccount atomically updates an account balance.
+func (r *Replica) updateAccount(accountID string, delta int64) {
+	if r.accStore == nil {
+		return
+	}
+	if err := r.accStore.Update(accountID, func(current int64) int64 {
+		return current + delta
+	}); err != nil {
+		lg("DB", r.id, "evt", "update_account_error", "account", accountID, "err", err)
+	}
 }
 
 func (r *Replica) SetShardRange(ctx context.Context, req *api.ShardRange) (*emptypb.Empty, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// shardID := req.GetShardId()
 	start := int(req.GetStart())
 	end := int(req.GetEnd())
-
-	// Super simple: drop existing accounts and re-init range with 10 units.
-	// (In a real resharding protocol you'd migrate balances, not reset.)
-	r.accounts = make(map[string]int64)
 	const initBal int64 = 10
 
-	for i := start; i <= end; i++ {
-		key := strconv.Itoa(i)
-		r.accounts[key] = initBal
+	// Re-init shard accounts in bbolt
+	if r.accStore != nil {
+		if err := r.accStore.InitShard(start, end, initBal); err != nil {
+			lg("DB", r.id, "evt", "set_shard_range_error", "err", err)
+			return nil, err
+		}
+		lg("DB", r.id, "evt", "set_shard_range_ok", "start", start, "end", end)
 	}
 
-	// You might also want to clear log or checkpoint here, depending on how
-	// “fresh” you want the node to be.
 	return &emptypb.Empty{}, nil
 }
 
@@ -803,9 +851,9 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Determine which account(s) this replica owns.
-	senderBal, hasSender := r.accounts[tx.Sender]
-	recvBal, hasReceiver := r.accounts[tx.Receiver]
+	// Determine which account(s) this replica owns (via bbolt).
+	senderBal, hasSender := r.accStore.Get(tx.Sender)
+	recvBal, hasReceiver := r.accStore.Get(tx.Receiver)
 
 	if !hasSender && !hasReceiver {
 		return fmt.Errorf("this replica owns neither sender nor receiver")
@@ -860,14 +908,16 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	// 5) EXECUTE the transaction (per protocol: execute during PREPARE).
 	//    Balance changes are applied now; WAL enables rollback on ABORT.
 	if hasSender {
-		r.accounts[tx.Sender] -= tx.Amount
+		newBal := senderBal - tx.Amount
+		_ = r.accStore.Set(tx.Sender, newBal)
 		lg("2PC", r.id, "evt", "prepare_execute_deduct", "txID", tx.TxID,
-			"account", tx.Sender, "oldBal", senderBal, "newBal", r.accounts[tx.Sender])
+			"account", tx.Sender, "oldBal", senderBal, "newBal", newBal)
 	}
 	if hasReceiver {
-		r.accounts[tx.Receiver] += tx.Amount
+		newBal := recvBal + tx.Amount
+		_ = r.accStore.Set(tx.Receiver, newBal)
 		lg("2PC", r.id, "evt", "prepare_execute_credit", "txID", tx.TxID,
-			"account", tx.Receiver, "oldBal", recvBal, "newBal", r.accounts[tx.Receiver])
+			"account", tx.Receiver, "oldBal", recvBal, "newBal", newBal)
 	}
 
 	return nil
@@ -910,14 +960,14 @@ func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 		// Use WAL to ROLLBACK the executed changes from PREPARE phase.
 		if hasWAL {
 			if walEntry.HasSender {
-				oldBal := r.accounts[walEntry.Sender]
-				r.accounts[walEntry.Sender] = walEntry.OldSenderBal
+				oldBal, _ := r.accStore.Get(walEntry.Sender)
+				_ = r.accStore.Set(walEntry.Sender, walEntry.OldSenderBal)
 				lg("WAL", r.id, "evt", "abort_rollback_sender", "txID", tx.TxID,
 					"account", walEntry.Sender, "rolledBackFrom", oldBal, "restoredTo", walEntry.OldSenderBal)
 			}
 			if walEntry.HasReceiver {
-				oldBal := r.accounts[walEntry.Receiver]
-				r.accounts[walEntry.Receiver] = walEntry.OldRecvBal
+				oldBal, _ := r.accStore.Get(walEntry.Receiver)
+				_ = r.accStore.Set(walEntry.Receiver, walEntry.OldRecvBal)
 				lg("WAL", r.id, "evt", "abort_rollback_receiver", "txID", tx.TxID,
 					"account", walEntry.Receiver, "rolledBackFrom", oldBal, "restoredTo", walEntry.OldRecvBal)
 			}
@@ -947,9 +997,9 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 	// This ensures we don't waste consensus on an operation that will fail.
 	if tx.Phase == TwoPCPhasePrepare {
 		r.mu.Lock()
-		// Determine which account(s) this replica owns.
-		_, hasSender := r.accounts[tx.Sender]
-		_, hasReceiver := r.accounts[tx.Receiver]
+		// Determine which account(s) this replica owns (via bbolt).
+		senderBal, hasSender := r.accStore.Get(tx.Sender)
+		_, hasReceiver := r.accStore.Get(tx.Receiver)
 
 		if !hasSender && !hasReceiver {
 			r.mu.Unlock()
@@ -974,10 +1024,9 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 
 		// Check balance if we own the sender.
 		if hasSender {
-			fromBal := r.accounts[tx.Sender]
-			if fromBal < tx.Amount {
+			if senderBal < tx.Amount {
 				r.mu.Unlock()
-				return fmt.Errorf("insufficient funds: have %d, need %d", fromBal, tx.Amount)
+				return fmt.Errorf("insufficient funds: have %d, need %d", senderBal, tx.Amount)
 			}
 		}
 		r.mu.Unlock()

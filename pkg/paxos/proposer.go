@@ -427,9 +427,9 @@ func (r *Replica) installCheckpointLocal(msg *api.CheckpointMsg) {
 		return
 	}
 
-	r.accounts = make(map[string]int64, len(msg.State))
-	for k, v := range msg.State {
-		r.accounts[k] = v
+	// Restore account state to bbolt
+	if r.accStore != nil {
+		_ = r.accStore.BatchUpdate(msg.State)
 	}
 
 	for s := range r.log {

@@ -3,6 +3,7 @@ module github.com/nanipunepalle/2pc-nanipunepalle
 go 1.25.1
 
 require (
+	go.etcd.io/bbolt v1.4.3 // indirect
 	golang.org/x/net v0.46.1-0.20251013234738-63d1a5100f82 // indirect
 	golang.org/x/sys v0.37.0 // indirect
 	golang.org/x/text v0.30.0 // indirect

@@ -369,9 +369,7 @@ func (r *Replica) Checkpoint(ctx context.Context, m *api.CheckpointMsg) (*api.Ch
 func (r *Replica) FetchCheckpoint(ctx context.Context, _ *emptypb.Empty) (*api.CheckpointMsg, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	st := make(map[string]int64, len(r.accounts))
-	for k, v := range r.accounts {
-		st[k] = v
-	}
+	// Get all accounts from bbolt
+	st := r.accStore.GetAll()
 	return &api.CheckpointMsg{N: r.lastCkptN, State: st}, nil
 }

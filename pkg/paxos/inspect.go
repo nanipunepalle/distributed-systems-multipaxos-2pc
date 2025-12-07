@@ -59,7 +59,7 @@ func (r *Replica) PrintDB(ctx context.Context, _ *emptypb.Empty) (*api.DBDump, e
 
 	pairs := make([]*api.DBPair, 0, len(r.modifiedAccounts))
 	for acc := range r.modifiedAccounts {
-		bal := r.accounts[acc]
+		bal, _ := r.accStore.Get(acc)
 		pairs = append(pairs, &api.DBPair{
 			Account: acc,
 			Balance: bal,
@@ -76,15 +76,14 @@ func (r *Replica) PrintDB(ctx context.Context, _ *emptypb.Empty) (*api.DBDump, e
 	return &api.DBDump{Pairs: pairs}, nil
 }
 
-// GetBalance returns the balance for a specific account from the accounts map.
+// GetBalance returns the balance for a specific account from the bbolt store.
 // This is used for read-only balance queries and returns the actual balance,
 // not just modified accounts.
 func (r *Replica) GetBalance(account string) (int64, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	bal, exists := r.accounts[account]
-	return bal, exists
+	if r.accStore == nil {
+		return 0, false
+	}
+	return r.accStore.Get(account)
 }
 
 func (r *Replica) PrintStatus(ctx context.Context, q *api.SeqQuery) (*api.StatusDump, error) {
