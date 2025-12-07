@@ -59,6 +59,7 @@ type Replica struct {
 
 	modifiedAccounts map[string]bool
 	locks2PC         map[string]*lockEntry
+	wal              map[string]*WALEntry // Write-Ahead Log for 2PC rollback
 
 	clients map[string]api.PaxosReplicaClient
 
@@ -107,6 +108,19 @@ type lockEntry struct {
 	sender   string
 	receiver string
 	amount   int64
+}
+
+// WALEntry stores the original state before a 2PC transaction for rollback.
+// Written during PREPARE phase, used during ABORT phase, cleared on COMMIT.
+type WALEntry struct {
+	TxID         string
+	Sender       string
+	Receiver     string
+	Amount       int64
+	OldSenderBal int64 // Balance before transaction (for rollback)
+	OldRecvBal   int64 // Balance before transaction (for rollback)
+	HasSender    bool  // True if this replica owns the sender account
+	HasReceiver  bool  // True if this replica owns the receiver account
 }
 
 // Magic prefix to identify 2PC log entries (vs normal ClientReq)
@@ -169,6 +183,7 @@ func newReplicaCore(id, addr string, peers []string, dataDir string, gate *Gate)
 		log:              make(map[uint64]*Slot),
 		modifiedAccounts: make(map[string]bool),
 		locks2PC:         make(map[string]*lockEntry),
+		wal:              make(map[string]*WALEntry),
 	}
 
 	if prom, logmap, err := r.store.LoadState(); err == nil {
@@ -441,10 +456,11 @@ func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
 }
 
 // run2PCPrepareLocked is the internal prepare logic (called with lock held).
+// Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
 func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx) error {
 	// Determine which account(s) this replica owns.
-	_, hasSender := r.accounts[tx.Sender]
-	_, hasReceiver := r.accounts[tx.Receiver]
+	senderBal, hasSender := r.accounts[tx.Sender]
+	recvBal, hasReceiver := r.accounts[tx.Receiver]
 
 	if !hasSender && !hasReceiver {
 		return fmt.Errorf("this replica owns neither sender nor receiver")
@@ -466,10 +482,21 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx) error {
 
 	// If we own the sender (coordinator role), check balance.
 	if hasSender {
-		fromBal := r.accounts[tx.Sender]
-		if fromBal < tx.Amount {
-			return fmt.Errorf("insufficient funds: have %d, need %d", fromBal, tx.Amount)
+		if senderBal < tx.Amount {
+			return fmt.Errorf("insufficient funds: have %d, need %d", senderBal, tx.Amount)
 		}
+	}
+
+	// Write WAL entry BEFORE executing (for rollback on abort).
+	r.wal[tx.TxID] = &WALEntry{
+		TxID:         tx.TxID,
+		Sender:       tx.Sender,
+		Receiver:     tx.Receiver,
+		Amount:       tx.Amount,
+		OldSenderBal: senderBal,
+		OldRecvBal:   recvBal,
+		HasSender:    hasSender,
+		HasReceiver:  hasReceiver,
 	}
 
 	// Install lock for the account(s) we own.
@@ -479,48 +506,70 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx) error {
 		amount:   tx.Amount,
 	}
 
-	lg("2PC", r.id, "evt", "prepare_applied", "txID", tx.TxID)
+	// EXECUTE the transaction (per protocol: execute during PREPARE).
+	if hasSender {
+		r.accounts[tx.Sender] -= tx.Amount
+	}
+	if hasReceiver {
+		r.accounts[tx.Receiver] += tx.Amount
+	}
+
+	lg("2PC", r.id, "evt", "prepare_applied", "txID", tx.TxID,
+		"hasSender", hasSender, "hasReceiver", hasReceiver,
+		"senderBal", senderBal, "recvBal", recvBal)
 	return nil
 }
 
 // run2PCDecideLocked is the internal commit/abort logic (called with lock held).
+// Per protocol: Transaction was already executed during PREPARE.
+// - COMMIT: Just release lock, clear WAL, mark accounts as modified
+// - ABORT: Use WAL to rollback executed changes, then release lock
 func (r *Replica) run2PCDecideLocked(tx *TwoPCTx) error {
 	ent, ok := r.locks2PC[tx.TxID]
 	if !ok {
 		// Already applied or unknown tx; treat as no-op.
+		// Also clean up WAL if it exists (for idempotency).
+		delete(r.wal, tx.TxID)
 		return nil
 	}
 
-	// Determine which account(s) this replica owns.
-	_, hasSender := r.accounts[ent.sender]
-	_, hasReceiver := r.accounts[ent.receiver]
+	walEntry, hasWAL := r.wal[tx.TxID]
 
 	switch tx.Phase {
 	case TwoPCPhaseCommit:
-		// Apply the part of the transfer that this replica owns.
-		if hasSender {
-			// Coordinator: deduct from sender
-			if r.accounts[ent.sender] < ent.amount {
-				delete(r.locks2PC, tx.TxID)
-				return fmt.Errorf("commit with insufficient funds")
+		// Transaction was already executed during PREPARE.
+		// Just mark accounts as modified and clean up.
+		if hasWAL {
+			if walEntry.HasSender {
+				r.modifiedAccounts[walEntry.Sender] = true
 			}
-			r.accounts[ent.sender] -= ent.amount
-			r.modifiedAccounts[ent.sender] = true
-		}
-		if hasReceiver {
-			// Participant: add to receiver
-			r.accounts[ent.receiver] += ent.amount
-			r.modifiedAccounts[ent.receiver] = true
+			if walEntry.HasReceiver {
+				r.modifiedAccounts[walEntry.Receiver] = true
+			}
 		}
 		lg("2PC", r.id, "evt", "commit_applied", "txID", tx.TxID,
 			"sender", ent.sender, "receiver", ent.receiver, "amount", ent.amount)
 
 	case TwoPCPhaseAbort:
-		// Do nothing to balances; just release lock.
+		// Use WAL to ROLLBACK the executed changes from PREPARE phase.
+		if hasWAL {
+			if walEntry.HasSender {
+				r.accounts[walEntry.Sender] = walEntry.OldSenderBal
+				lg("WAL", r.id, "evt", "abort_rollback_sender", "txID", tx.TxID,
+					"account", walEntry.Sender, "restoredTo", walEntry.OldSenderBal)
+			}
+			if walEntry.HasReceiver {
+				r.accounts[walEntry.Receiver] = walEntry.OldRecvBal
+				lg("WAL", r.id, "evt", "abort_rollback_receiver", "txID", tx.TxID,
+					"account", walEntry.Receiver, "restoredTo", walEntry.OldRecvBal)
+			}
+		}
 		lg("2PC", r.id, "evt", "abort_applied", "txID", tx.TxID)
 	}
 
+	// Clean up lock and WAL entry
 	delete(r.locks2PC, tx.TxID)
+	delete(r.wal, tx.TxID)
 	return nil
 }
 
@@ -734,8 +783,9 @@ func (r *Replica) SetShardRange(ctx context.Context, req *api.ShardRange) (*empt
 }
 
 // Run2PCPrepare is called during 2PC prepare phase.
-// - Coordinator (sender's shard): checks sender balance + locks sender
-// - Participant (receiver's shard): locks receiver only
+// Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
+// - Coordinator (sender's shard): checks balance, deducts from sender
+// - Participant (receiver's shard): adds to receiver
 // The function auto-detects role based on which account exists in this replica.
 func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	if tx.Phase != TwoPCPhasePrepare {
@@ -746,8 +796,8 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	defer r.mu.Unlock()
 
 	// Determine which account(s) this replica owns.
-	_, hasSender := r.accounts[tx.Sender]
-	_, hasReceiver := r.accounts[tx.Receiver]
+	senderBal, hasSender := r.accounts[tx.Sender]
+	recvBal, hasReceiver := r.accounts[tx.Receiver]
 
 	if !hasSender && !hasReceiver {
 		return fmt.Errorf("this replica owns neither sender nor receiver")
@@ -769,27 +819,53 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 
 	// 2) If we own the sender (coordinator role), check balance.
 	if hasSender {
-		fromBal := r.accounts[tx.Sender]
-		if fromBal < tx.Amount {
-			return fmt.Errorf("insufficient funds: have %d, need %d", fromBal, tx.Amount)
+		if senderBal < tx.Amount {
+			return fmt.Errorf("insufficient funds: have %d, need %d", senderBal, tx.Amount)
 		}
 	}
 
-	// 3) Install lock for the account(s) we own.
-	//    We store both in lockEntry but only the owned ones matter for conflict detection.
+	// 3) Write WAL entry BEFORE executing (for rollback on abort).
+	//    This records the current balances so we can restore them if needed.
+	r.wal[tx.TxID] = &WALEntry{
+		TxID:         tx.TxID,
+		Sender:       tx.Sender,
+		Receiver:     tx.Receiver,
+		Amount:       tx.Amount,
+		OldSenderBal: senderBal,
+		OldRecvBal:   recvBal,
+		HasSender:    hasSender,
+		HasReceiver:  hasReceiver,
+	}
+	lg("WAL", r.id, "evt", "write", "txID", tx.TxID, "hasSender", hasSender, "hasReceiver", hasReceiver,
+		"oldSenderBal", senderBal, "oldRecvBal", recvBal)
+
+	// 4) Install lock for the account(s) we own.
 	r.locks2PC[tx.TxID] = &lockEntry{
 		sender:   tx.Sender,
 		receiver: tx.Receiver,
 		amount:   tx.Amount,
 	}
 
+	// 5) EXECUTE the transaction (per protocol: execute during PREPARE).
+	//    Balance changes are applied now; WAL enables rollback on ABORT.
+	if hasSender {
+		r.accounts[tx.Sender] -= tx.Amount
+		lg("2PC", r.id, "evt", "prepare_execute_deduct", "txID", tx.TxID,
+			"account", tx.Sender, "oldBal", senderBal, "newBal", r.accounts[tx.Sender])
+	}
+	if hasReceiver {
+		r.accounts[tx.Receiver] += tx.Amount
+		lg("2PC", r.id, "evt", "prepare_execute_credit", "txID", tx.TxID,
+			"account", tx.Receiver, "oldBal", recvBal, "newBal", r.accounts[tx.Receiver])
+	}
+
 	return nil
 }
 
 // Run2PCDecide applies COMMIT/ABORT for a prepared 2PC tx.
-// - Coordinator (sender's shard): deducts from sender on commit
-// - Participant (receiver's shard): adds to receiver on commit
-// The function auto-detects role based on which account exists in this replica.
+// Per protocol: Transaction was already executed during PREPARE.
+// - COMMIT: Just release lock, clear WAL, mark accounts as modified
+// - ABORT: Use WAL to rollback executed changes, then release lock
 func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -797,40 +873,54 @@ func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 	ent, ok := r.locks2PC[tx.TxID]
 	if !ok {
 		// Already applied or unknown tx; treat as no-op.
+		// Also clean up WAL if it exists (for idempotency).
+		delete(r.wal, tx.TxID)
 		return nil
 	}
 
-	// Determine which account(s) this replica owns.
-	_, hasSender := r.accounts[ent.sender]
-	_, hasReceiver := r.accounts[ent.receiver]
+	walEntry, hasWAL := r.wal[tx.TxID]
 
 	switch tx.Phase {
 	case TwoPCPhaseCommit:
-		// Apply the part of the transfer that this replica owns.
-		if hasSender {
-			// Coordinator: deduct from sender
-			if r.accounts[ent.sender] < ent.amount {
-				delete(r.locks2PC, tx.TxID)
-				return fmt.Errorf("commit with insufficient funds")
+		// Transaction was already executed during PREPARE.
+		// Just mark accounts as modified and clean up.
+		if hasWAL {
+			if walEntry.HasSender {
+				r.modifiedAccounts[walEntry.Sender] = true
 			}
-			r.accounts[ent.sender] -= ent.amount
-			r.modifiedAccounts[ent.sender] = true
+			if walEntry.HasReceiver {
+				r.modifiedAccounts[walEntry.Receiver] = true
+			}
 		}
-		if hasReceiver {
-			// Participant: add to receiver
-			r.accounts[ent.receiver] += ent.amount
-			r.modifiedAccounts[ent.receiver] = true
-		}
+		lg("2PC", r.id, "evt", "commit_finalize", "txID", tx.TxID,
+			"sender", ent.sender, "receiver", ent.receiver)
 
 	case TwoPCPhaseAbort:
-		// Do nothing to balances; just release lock.
-		// (WAL rollback would go here if we had executed anything)
+		// Use WAL to ROLLBACK the executed changes from PREPARE phase.
+		if hasWAL {
+			if walEntry.HasSender {
+				oldBal := r.accounts[walEntry.Sender]
+				r.accounts[walEntry.Sender] = walEntry.OldSenderBal
+				lg("WAL", r.id, "evt", "abort_rollback_sender", "txID", tx.TxID,
+					"account", walEntry.Sender, "rolledBackFrom", oldBal, "restoredTo", walEntry.OldSenderBal)
+			}
+			if walEntry.HasReceiver {
+				oldBal := r.accounts[walEntry.Receiver]
+				r.accounts[walEntry.Receiver] = walEntry.OldRecvBal
+				lg("WAL", r.id, "evt", "abort_rollback_receiver", "txID", tx.TxID,
+					"account", walEntry.Receiver, "rolledBackFrom", oldBal, "restoredTo", walEntry.OldRecvBal)
+			}
+		} else {
+			lg("WAL", r.id, "evt", "abort_no_wal", "txID", tx.TxID)
+		}
 
 	default:
 		return fmt.Errorf("Run2PCDecide: unexpected phase %v", tx.Phase)
 	}
 
+	// Clean up lock and WAL entry
 	delete(r.locks2PC, tx.TxID)
+	delete(r.wal, tx.TxID)
 	return nil
 }
 
