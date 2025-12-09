@@ -408,6 +408,52 @@ func unsilenceAllNodes(cfg ClientConfig) {
 	}
 }
 
+// resetAllNodes calls ResetNode on all nodes to restore fresh state
+func resetAllNodes(cfg ClientConfig) {
+	log.Printf("[SETUP] Resetting all nodes to fresh state...")
+
+	for nodeID, addr := range cfg.Nodes {
+		// Determine shard ID from node ID (e.g., n1-n3 = shard 1, n4-n6 = shard 2, n7-n9 = shard 3)
+		var shardID uint32
+		if len(nodeID) >= 2 && nodeID[0] == 'n' {
+			if num, err := strconv.Atoi(nodeID[1:]); err == nil {
+				switch {
+				case num >= 1 && num <= 3:
+					shardID = 1
+				case num >= 4 && num <= 6:
+					shardID = 2
+				case num >= 7 && num <= 9:
+					shardID = 3
+				}
+			}
+		}
+
+		conn, err := grpc.Dial(addr, grpc.WithInsecure())
+		if err != nil {
+			log.Printf("[RESET] dial %s (%s) failed: %v", nodeID, addr, err)
+			continue
+		}
+
+		client := api.NewPaxosReplicaClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+
+		resp, err := client.ResetNode(ctx, &api.ResetNodeReq{ShardId: shardID})
+		cancel()
+		conn.Close()
+
+		if err != nil {
+			log.Printf("[RESET] ResetNode(%s) RPC error: %v", nodeID, err)
+			continue
+		}
+
+		if resp.GetOk() {
+			log.Printf("[RESET] node %s (%s) reset to fresh state (shard %d)", nodeID, addr, shardID)
+		} else {
+			log.Printf("[RESET] node %s (%s) reset failed: %s", nodeID, addr, resp.GetErr())
+		}
+	}
+}
+
 // setupLiveNodes silences nodes NOT in the liveNodes list
 func setupLiveNodes(cfg ClientConfig, liveNodes []string) {
 	// Create a set of live node IDs for quick lookup
@@ -581,10 +627,9 @@ func main() {
 			continue
 		}
 
-		// "Flush" system state by asking user to reset nodes / data dirs, then hit Enter.
-		fmt.Printf("\n*** IMPORTANT: Please reset cluster state (kill/restart nodes, clear data dirs) BEFORE running set %d.\n", set)
-		fmt.Printf("Press Enter when ready to continue... ")
-		_, _ = reader.ReadString('\n')
+		// Automatically reset all nodes to fresh state before each test set
+		fmt.Printf("\n*** Resetting all nodes to fresh state before running set %d...\n", set)
+		resetAllNodes(cfg)
 
 		// Setup live nodes for this set:
 		// 1. Unsilence all nodes first

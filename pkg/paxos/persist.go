@@ -125,3 +125,15 @@ func (d *diskStore) SaveState(promised *api.Ballot, logmap map[uint64]*Slot) err
 	log.Printf("[FS] save ok path=%s", d.path)
 	return nil
 }
+
+// ClearState deletes the persisted state file.
+func (d *diskStore) ClearState() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if err := os.Remove(d.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	log.Printf("[FS] state cleared path=%s", d.path)
+	return nil
+}

@@ -147,6 +147,16 @@ message ShardRange {
   uint32 end      = 3;
 }
 
+// Reset request - reinitializes node to fresh state
+message ResetNodeReq {
+  uint32 shard_id = 1;  // shard ID for account range initialization
+}
+
+message ResetNodeResp {
+  bool   ok  = 1;
+  string err = 2;
+}
+
 // MoveAccount messages for resharding
 message MoveAccountOutReq {
   string account = 1;
@@ -191,4 +201,7 @@ service PaxosReplica {
   // Resharding RPCs
   rpc MoveAccountOut(MoveAccountOutReq) returns (MoveAccountOutResp);
   rpc MoveAccountIn(MoveAccountInReq)   returns (MoveAccountInResp);
+
+  // Reset node to fresh state (for testing)
+  rpc ResetNode(ResetNodeReq) returns (ResetNodeResp);
 }

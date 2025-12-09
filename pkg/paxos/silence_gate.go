@@ -26,6 +26,7 @@ var allowUnary = map[string]struct{}{
 	"/api.PaxosReplica/Reshard":        {},
 	"/api.PaxosReplica/MoveAccountOut": {},
 	"/api.PaxosReplica/MoveAccountIn":  {},
+	"/api.PaxosReplica/ResetNode":      {}, // needed to reset state before tests
 	"/api.BankService/Balance":         {}, // needed to get balance during reshard
 }
 

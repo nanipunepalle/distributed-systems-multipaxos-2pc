@@ -899,6 +899,85 @@ func (r *Replica) MoveAccountIn(ctx context.Context, req *api.MoveAccountInReq) 
 	return &api.MoveAccountInResp{Ok: true}, nil
 }
 
+// ResetNode resets the node to a fresh initial state.
+// Clears all state: accounts, WAL, Paxos log, caches, and unsilences the node.
+func (r *Replica) ResetNode(ctx context.Context, req *api.ResetNodeReq) (*api.ResetNodeResp, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	shardID := req.GetShardId()
+	if shardID == 0 {
+		shardID = r.shardID // use configured shard if not specified
+	}
+
+	lg("RESET", r.id, "evt", "reset_node_start", "shard", shardID)
+
+	// 1) Determine account range based on shard ID
+	var start, end int
+	switch shardID {
+	case 1:
+		start, end = 1, 3000
+	case 2:
+		start, end = 3001, 6000
+	case 3:
+		start, end = 6001, 9000
+	default:
+		return &api.ResetNodeResp{Ok: false, Err: "invalid shard_id"}, nil
+	}
+
+	// 2) Reset account store with fresh balances
+	const initBal int64 = 10
+	if r.accStore != nil {
+		if err := r.accStore.InitShard(start, end, initBal); err != nil {
+			return &api.ResetNodeResp{Ok: false, Err: fmt.Sprintf("reset accounts: %v", err)}, nil
+		}
+	}
+
+	// 3) Clear WAL
+	r.wal = make(map[string]*WALEntry)
+
+	// 4) Clear 2PC locks
+	r.locks2PC = make(map[string]*lockEntry)
+
+	// 5) Clear modified accounts tracking
+	r.modifiedAccounts = make(map[string]bool)
+
+	// 6) Reset Paxos state
+	r.log = make(map[uint64]*Slot)
+	r.commitIdx = 0
+	r.nextSeq = 1
+	r.promised = nil
+	r.leaderBallot = nil
+	r.leaderAddr = ""
+
+	// 7) Clear reply cache and tau tracking
+	r.lastReplyTau = make(map[string]int64)
+	r.replyCache = make(map[string]*api.ClientResp)
+	r.appliedTaus = make(map[int64]bool)
+
+	// 8) Clear view history
+	r.viewHistory = nil
+
+	// 9) Clear pending requests
+	r.pendingReqs = make(map[int64]struct{})
+
+	// 10) Reset checkpoint
+	r.lastCkptN = 0
+
+	// 11) Unsilence the node
+	r.gate.SetSilenced(false)
+	r.silenced = false
+
+	// 12) Clear disk store state if exists
+	if r.store != nil {
+		r.store.ClearState()
+	}
+
+	lg("RESET", r.id, "evt", "reset_node_complete", "shard", shardID, "accounts", fmt.Sprintf("%d-%d", start, end))
+
+	return &api.ResetNodeResp{Ok: true}, nil
+}
+
 // Run2PCPrepare is called during 2PC prepare phase.
 // Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
 // - Coordinator (sender's shard): checks balance, deducts from sender

@@ -1491,6 +1491,103 @@ func (x *ShardRange) GetEnd() uint32 {
 	return 0
 }
 
+// Reset request - reinitializes node to fresh state
+type ResetNodeReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShardId       uint32                 `protobuf:"varint,1,opt,name=shard_id,json=shardId,proto3" json:"shard_id,omitempty"` // shard ID for account range initialization
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetNodeReq) Reset() {
+	*x = ResetNodeReq{}
+	mi := &file_api_paxos_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetNodeReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetNodeReq) ProtoMessage() {}
+
+func (x *ResetNodeReq) ProtoReflect() protoreflect.Message {
+	mi := &file_api_paxos_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetNodeReq.ProtoReflect.Descriptor instead.
+func (*ResetNodeReq) Descriptor() ([]byte, []int) {
+	return file_api_paxos_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ResetNodeReq) GetShardId() uint32 {
+	if x != nil {
+		return x.ShardId
+	}
+	return 0
+}
+
+type ResetNodeResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetNodeResp) Reset() {
+	*x = ResetNodeResp{}
+	mi := &file_api_paxos_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetNodeResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetNodeResp) ProtoMessage() {}
+
+func (x *ResetNodeResp) ProtoReflect() protoreflect.Message {
+	mi := &file_api_paxos_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetNodeResp.ProtoReflect.Descriptor instead.
+func (*ResetNodeResp) Descriptor() ([]byte, []int) {
+	return file_api_paxos_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ResetNodeResp) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *ResetNodeResp) GetErr() string {
+	if x != nil {
+		return x.Err
+	}
+	return ""
+}
+
 // MoveAccount messages for resharding
 type MoveAccountOutReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1501,7 +1598,7 @@ type MoveAccountOutReq struct {
 
 func (x *MoveAccountOutReq) Reset() {
 	*x = MoveAccountOutReq{}
-	mi := &file_api_paxos_proto_msgTypes[25]
+	mi := &file_api_paxos_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1513,7 +1610,7 @@ func (x *MoveAccountOutReq) String() string {
 func (*MoveAccountOutReq) ProtoMessage() {}
 
 func (x *MoveAccountOutReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_paxos_proto_msgTypes[25]
+	mi := &file_api_paxos_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1526,7 +1623,7 @@ func (x *MoveAccountOutReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveAccountOutReq.ProtoReflect.Descriptor instead.
 func (*MoveAccountOutReq) Descriptor() ([]byte, []int) {
-	return file_api_paxos_proto_rawDescGZIP(), []int{25}
+	return file_api_paxos_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *MoveAccountOutReq) GetAccount() string {
@@ -1547,7 +1644,7 @@ type MoveAccountOutResp struct {
 
 func (x *MoveAccountOutResp) Reset() {
 	*x = MoveAccountOutResp{}
-	mi := &file_api_paxos_proto_msgTypes[26]
+	mi := &file_api_paxos_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1559,7 +1656,7 @@ func (x *MoveAccountOutResp) String() string {
 func (*MoveAccountOutResp) ProtoMessage() {}
 
 func (x *MoveAccountOutResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_paxos_proto_msgTypes[26]
+	mi := &file_api_paxos_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1572,7 +1669,7 @@ func (x *MoveAccountOutResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveAccountOutResp.ProtoReflect.Descriptor instead.
 func (*MoveAccountOutResp) Descriptor() ([]byte, []int) {
-	return file_api_paxos_proto_rawDescGZIP(), []int{26}
+	return file_api_paxos_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *MoveAccountOutResp) GetOk() bool {
@@ -1606,7 +1703,7 @@ type MoveAccountInReq struct {
 
 func (x *MoveAccountInReq) Reset() {
 	*x = MoveAccountInReq{}
-	mi := &file_api_paxos_proto_msgTypes[27]
+	mi := &file_api_paxos_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1618,7 +1715,7 @@ func (x *MoveAccountInReq) String() string {
 func (*MoveAccountInReq) ProtoMessage() {}
 
 func (x *MoveAccountInReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_paxos_proto_msgTypes[27]
+	mi := &file_api_paxos_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1631,7 +1728,7 @@ func (x *MoveAccountInReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveAccountInReq.ProtoReflect.Descriptor instead.
 func (*MoveAccountInReq) Descriptor() ([]byte, []int) {
-	return file_api_paxos_proto_rawDescGZIP(), []int{27}
+	return file_api_paxos_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *MoveAccountInReq) GetAccount() string {
@@ -1658,7 +1755,7 @@ type MoveAccountInResp struct {
 
 func (x *MoveAccountInResp) Reset() {
 	*x = MoveAccountInResp{}
-	mi := &file_api_paxos_proto_msgTypes[28]
+	mi := &file_api_paxos_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1670,7 +1767,7 @@ func (x *MoveAccountInResp) String() string {
 func (*MoveAccountInResp) ProtoMessage() {}
 
 func (x *MoveAccountInResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_paxos_proto_msgTypes[28]
+	mi := &file_api_paxos_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1683,7 +1780,7 @@ func (x *MoveAccountInResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveAccountInResp.ProtoReflect.Descriptor instead.
 func (*MoveAccountInResp) Descriptor() ([]byte, []int) {
-	return file_api_paxos_proto_rawDescGZIP(), []int{28}
+	return file_api_paxos_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *MoveAccountInResp) GetOk() bool {
@@ -1819,7 +1916,12 @@ const file_api_paxos_proto_rawDesc = "" +
 	"ShardRange\x12\x19\n" +
 	"\bshard_id\x18\x01 \x01(\rR\ashardId\x12\x14\n" +
 	"\x05start\x18\x02 \x01(\rR\x05start\x12\x10\n" +
-	"\x03end\x18\x03 \x01(\rR\x03end\"-\n" +
+	"\x03end\x18\x03 \x01(\rR\x03end\")\n" +
+	"\fResetNodeReq\x12\x19\n" +
+	"\bshard_id\x18\x01 \x01(\rR\ashardId\"1\n" +
+	"\rResetNodeResp\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x10\n" +
+	"\x03err\x18\x02 \x01(\tR\x03err\"-\n" +
 	"\x11MoveAccountOutReq\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\"P\n" +
 	"\x12MoveAccountOutResp\x12\x0e\n" +
@@ -1831,7 +1933,7 @@ const file_api_paxos_proto_rawDesc = "" +
 	"\abalance\x18\x02 \x01(\x03R\abalance\"5\n" +
 	"\x11MoveAccountInResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x10\n" +
-	"\x03err\x18\x02 \x01(\tR\x03err2\xe9\x06\n" +
+	"\x03err\x18\x02 \x01(\tR\x03err2\x9d\a\n" +
 	"\fPaxosReplica\x120\n" +
 	"\rClientRequest\x12\x0e.api.ClientReq\x1a\x0f.api.ClientResp\x12,\n" +
 	"\aPrepare\x12\x0f.api.PromiseReq\x1a\x10.api.PromiseResp\x12+\n" +
@@ -1850,7 +1952,8 @@ const file_api_paxos_proto_rawDesc = "" +
 	"\x0fFetchCheckpoint\x12\x16.google.protobuf.Empty\x1a\x12.api.CheckpointMsg\x128\n" +
 	"\rSetShardRange\x12\x0f.api.ShardRange\x1a\x16.google.protobuf.Empty\x12A\n" +
 	"\x0eMoveAccountOut\x12\x16.api.MoveAccountOutReq\x1a\x17.api.MoveAccountOutResp\x12>\n" +
-	"\rMoveAccountIn\x12\x15.api.MoveAccountInReq\x1a\x16.api.MoveAccountInRespB4Z2github.com/nanipunepalle/2pc-nanipunepalle/api;apib\x06proto3"
+	"\rMoveAccountIn\x12\x15.api.MoveAccountInReq\x1a\x16.api.MoveAccountInResp\x122\n" +
+	"\tResetNode\x12\x11.api.ResetNodeReq\x1a\x12.api.ResetNodeRespB4Z2github.com/nanipunepalle/2pc-nanipunepalle/api;apib\x06proto3"
 
 var (
 	file_api_paxos_proto_rawDescOnce sync.Once
@@ -1864,7 +1967,7 @@ func file_api_paxos_proto_rawDescGZIP() []byte {
 	return file_api_paxos_proto_rawDescData
 }
 
-var file_api_paxos_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_api_paxos_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_api_paxos_proto_goTypes = []any{
 	(*Ballot)(nil),             // 0: api.Ballot
 	(*Tx)(nil),                 // 1: api.Tx
@@ -1891,12 +1994,14 @@ var file_api_paxos_proto_goTypes = []any{
 	(*CheckpointMsg)(nil),      // 22: api.CheckpointMsg
 	(*CheckpointResp)(nil),     // 23: api.CheckpointResp
 	(*ShardRange)(nil),         // 24: api.ShardRange
-	(*MoveAccountOutReq)(nil),  // 25: api.MoveAccountOutReq
-	(*MoveAccountOutResp)(nil), // 26: api.MoveAccountOutResp
-	(*MoveAccountInReq)(nil),   // 27: api.MoveAccountInReq
-	(*MoveAccountInResp)(nil),  // 28: api.MoveAccountInResp
-	nil,                        // 29: api.CheckpointMsg.StateEntry
-	(*emptypb.Empty)(nil),      // 30: google.protobuf.Empty
+	(*ResetNodeReq)(nil),       // 25: api.ResetNodeReq
+	(*ResetNodeResp)(nil),      // 26: api.ResetNodeResp
+	(*MoveAccountOutReq)(nil),  // 27: api.MoveAccountOutReq
+	(*MoveAccountOutResp)(nil), // 28: api.MoveAccountOutResp
+	(*MoveAccountInReq)(nil),   // 29: api.MoveAccountInReq
+	(*MoveAccountInResp)(nil),  // 30: api.MoveAccountInResp
+	nil,                        // 31: api.CheckpointMsg.StateEntry
+	(*emptypb.Empty)(nil),      // 32: google.protobuf.Empty
 }
 var file_api_paxos_proto_depIdxs = []int32{
 	1,  // 0: api.ClientReq.tx:type_name -> api.Tx
@@ -1915,41 +2020,43 @@ var file_api_paxos_proto_depIdxs = []int32{
 	15, // 13: api.DBDump.pairs:type_name -> api.DBPair
 	17, // 14: api.StatusDump.entries:type_name -> api.StatusEntry
 	10, // 15: api.ViewDump.views:type_name -> api.NewViewReq
-	29, // 16: api.CheckpointMsg.state:type_name -> api.CheckpointMsg.StateEntry
+	31, // 16: api.CheckpointMsg.state:type_name -> api.CheckpointMsg.StateEntry
 	2,  // 17: api.PaxosReplica.ClientRequest:input_type -> api.ClientReq
 	4,  // 18: api.PaxosReplica.Prepare:input_type -> api.PromiseReq
 	7,  // 19: api.PaxosReplica.Accept:input_type -> api.AcceptReq
 	9,  // 20: api.PaxosReplica.Commit:input_type -> api.CommitReq
 	10, // 21: api.PaxosReplica.NewView:input_type -> api.NewViewReq
-	30, // 22: api.PaxosReplica.FetchLeader:input_type -> google.protobuf.Empty
+	32, // 22: api.PaxosReplica.FetchLeader:input_type -> google.protobuf.Empty
 	21, // 23: api.PaxosReplica.SetSilence:input_type -> api.SilenceReq
-	30, // 24: api.PaxosReplica.PrintLog:input_type -> google.protobuf.Empty
-	30, // 25: api.PaxosReplica.PrintDB:input_type -> google.protobuf.Empty
+	32, // 24: api.PaxosReplica.PrintLog:input_type -> google.protobuf.Empty
+	32, // 25: api.PaxosReplica.PrintDB:input_type -> google.protobuf.Empty
 	12, // 26: api.PaxosReplica.PrintStatus:input_type -> api.SeqQuery
-	30, // 27: api.PaxosReplica.PrintView:input_type -> google.protobuf.Empty
+	32, // 27: api.PaxosReplica.PrintView:input_type -> google.protobuf.Empty
 	22, // 28: api.PaxosReplica.Checkpoint:input_type -> api.CheckpointMsg
-	30, // 29: api.PaxosReplica.FetchCheckpoint:input_type -> google.protobuf.Empty
+	32, // 29: api.PaxosReplica.FetchCheckpoint:input_type -> google.protobuf.Empty
 	24, // 30: api.PaxosReplica.SetShardRange:input_type -> api.ShardRange
-	25, // 31: api.PaxosReplica.MoveAccountOut:input_type -> api.MoveAccountOutReq
-	27, // 32: api.PaxosReplica.MoveAccountIn:input_type -> api.MoveAccountInReq
-	3,  // 33: api.PaxosReplica.ClientRequest:output_type -> api.ClientResp
-	6,  // 34: api.PaxosReplica.Prepare:output_type -> api.PromiseResp
-	8,  // 35: api.PaxosReplica.Accept:output_type -> api.AcceptedResp
-	30, // 36: api.PaxosReplica.Commit:output_type -> google.protobuf.Empty
-	11, // 37: api.PaxosReplica.NewView:output_type -> api.NewViewResp
-	20, // 38: api.PaxosReplica.FetchLeader:output_type -> api.FetchLeaderResult
-	30, // 39: api.PaxosReplica.SetSilence:output_type -> google.protobuf.Empty
-	14, // 40: api.PaxosReplica.PrintLog:output_type -> api.LogDump
-	16, // 41: api.PaxosReplica.PrintDB:output_type -> api.DBDump
-	18, // 42: api.PaxosReplica.PrintStatus:output_type -> api.StatusDump
-	19, // 43: api.PaxosReplica.PrintView:output_type -> api.ViewDump
-	23, // 44: api.PaxosReplica.Checkpoint:output_type -> api.CheckpointResp
-	22, // 45: api.PaxosReplica.FetchCheckpoint:output_type -> api.CheckpointMsg
-	30, // 46: api.PaxosReplica.SetShardRange:output_type -> google.protobuf.Empty
-	26, // 47: api.PaxosReplica.MoveAccountOut:output_type -> api.MoveAccountOutResp
-	28, // 48: api.PaxosReplica.MoveAccountIn:output_type -> api.MoveAccountInResp
-	33, // [33:49] is the sub-list for method output_type
-	17, // [17:33] is the sub-list for method input_type
+	27, // 31: api.PaxosReplica.MoveAccountOut:input_type -> api.MoveAccountOutReq
+	29, // 32: api.PaxosReplica.MoveAccountIn:input_type -> api.MoveAccountInReq
+	25, // 33: api.PaxosReplica.ResetNode:input_type -> api.ResetNodeReq
+	3,  // 34: api.PaxosReplica.ClientRequest:output_type -> api.ClientResp
+	6,  // 35: api.PaxosReplica.Prepare:output_type -> api.PromiseResp
+	8,  // 36: api.PaxosReplica.Accept:output_type -> api.AcceptedResp
+	32, // 37: api.PaxosReplica.Commit:output_type -> google.protobuf.Empty
+	11, // 38: api.PaxosReplica.NewView:output_type -> api.NewViewResp
+	20, // 39: api.PaxosReplica.FetchLeader:output_type -> api.FetchLeaderResult
+	32, // 40: api.PaxosReplica.SetSilence:output_type -> google.protobuf.Empty
+	14, // 41: api.PaxosReplica.PrintLog:output_type -> api.LogDump
+	16, // 42: api.PaxosReplica.PrintDB:output_type -> api.DBDump
+	18, // 43: api.PaxosReplica.PrintStatus:output_type -> api.StatusDump
+	19, // 44: api.PaxosReplica.PrintView:output_type -> api.ViewDump
+	23, // 45: api.PaxosReplica.Checkpoint:output_type -> api.CheckpointResp
+	22, // 46: api.PaxosReplica.FetchCheckpoint:output_type -> api.CheckpointMsg
+	32, // 47: api.PaxosReplica.SetShardRange:output_type -> google.protobuf.Empty
+	28, // 48: api.PaxosReplica.MoveAccountOut:output_type -> api.MoveAccountOutResp
+	30, // 49: api.PaxosReplica.MoveAccountIn:output_type -> api.MoveAccountInResp
+	26, // 50: api.PaxosReplica.ResetNode:output_type -> api.ResetNodeResp
+	34, // [34:51] is the sub-list for method output_type
+	17, // [17:34] is the sub-list for method input_type
 	17, // [17:17] is the sub-list for extension type_name
 	17, // [17:17] is the sub-list for extension extendee
 	0,  // [0:17] is the sub-list for field type_name
@@ -1966,7 +2073,7 @@ func file_api_paxos_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_paxos_proto_rawDesc), len(file_api_paxos_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   30,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

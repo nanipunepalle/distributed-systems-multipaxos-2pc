@@ -36,6 +36,7 @@ const (
 	PaxosReplica_SetShardRange_FullMethodName   = "/api.PaxosReplica/SetShardRange"
 	PaxosReplica_MoveAccountOut_FullMethodName  = "/api.PaxosReplica/MoveAccountOut"
 	PaxosReplica_MoveAccountIn_FullMethodName   = "/api.PaxosReplica/MoveAccountIn"
+	PaxosReplica_ResetNode_FullMethodName       = "/api.PaxosReplica/ResetNode"
 )
 
 // PaxosReplicaClient is the client API for PaxosReplica service.
@@ -59,6 +60,8 @@ type PaxosReplicaClient interface {
 	// Resharding RPCs
 	MoveAccountOut(ctx context.Context, in *MoveAccountOutReq, opts ...grpc.CallOption) (*MoveAccountOutResp, error)
 	MoveAccountIn(ctx context.Context, in *MoveAccountInReq, opts ...grpc.CallOption) (*MoveAccountInResp, error)
+	// Reset node to fresh state (for testing)
+	ResetNode(ctx context.Context, in *ResetNodeReq, opts ...grpc.CallOption) (*ResetNodeResp, error)
 }
 
 type paxosReplicaClient struct {
@@ -229,6 +232,16 @@ func (c *paxosReplicaClient) MoveAccountIn(ctx context.Context, in *MoveAccountI
 	return out, nil
 }
 
+func (c *paxosReplicaClient) ResetNode(ctx context.Context, in *ResetNodeReq, opts ...grpc.CallOption) (*ResetNodeResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResetNodeResp)
+	err := c.cc.Invoke(ctx, PaxosReplica_ResetNode_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaxosReplicaServer is the server API for PaxosReplica service.
 // All implementations must embed UnimplementedPaxosReplicaServer
 // for forward compatibility.
@@ -250,6 +263,8 @@ type PaxosReplicaServer interface {
 	// Resharding RPCs
 	MoveAccountOut(context.Context, *MoveAccountOutReq) (*MoveAccountOutResp, error)
 	MoveAccountIn(context.Context, *MoveAccountInReq) (*MoveAccountInResp, error)
+	// Reset node to fresh state (for testing)
+	ResetNode(context.Context, *ResetNodeReq) (*ResetNodeResp, error)
 	mustEmbedUnimplementedPaxosReplicaServer()
 }
 
@@ -307,6 +322,9 @@ func (UnimplementedPaxosReplicaServer) MoveAccountOut(context.Context, *MoveAcco
 }
 func (UnimplementedPaxosReplicaServer) MoveAccountIn(context.Context, *MoveAccountInReq) (*MoveAccountInResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method MoveAccountIn not implemented")
+}
+func (UnimplementedPaxosReplicaServer) ResetNode(context.Context, *ResetNodeReq) (*ResetNodeResp, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResetNode not implemented")
 }
 func (UnimplementedPaxosReplicaServer) mustEmbedUnimplementedPaxosReplicaServer() {}
 func (UnimplementedPaxosReplicaServer) testEmbeddedByValue()                      {}
@@ -617,6 +635,24 @@ func _PaxosReplica_MoveAccountIn_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PaxosReplica_ResetNode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResetNodeReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaxosReplicaServer).ResetNode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaxosReplica_ResetNode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaxosReplicaServer).ResetNode(ctx, req.(*ResetNodeReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PaxosReplica_ServiceDesc is the grpc.ServiceDesc for PaxosReplica service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -687,6 +723,10 @@ var PaxosReplica_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "MoveAccountIn",
 			Handler:    _PaxosReplica_MoveAccountIn_Handler,
+		},
+		{
+			MethodName: "ResetNode",
+			Handler:    _PaxosReplica_ResetNode_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
