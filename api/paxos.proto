@@ -147,6 +147,27 @@ message ShardRange {
   uint32 end      = 3;
 }
 
+// MoveAccount messages for resharding
+message MoveAccountOutReq {
+  string account = 1;
+}
+
+message MoveAccountOutResp {
+  bool   ok      = 1;
+  string err     = 2;
+  int64  balance = 3;
+}
+
+message MoveAccountInReq {
+  string account = 1;
+  int64  balance = 2;
+}
+
+message MoveAccountInResp {
+  bool   ok  = 1;
+  string err = 2;
+}
+
 service PaxosReplica {
   rpc ClientRequest(ClientReq) returns (ClientResp);
 
@@ -166,4 +187,8 @@ service PaxosReplica {
   rpc FetchCheckpoint(google.protobuf.Empty) returns (CheckpointMsg);
 
   rpc SetShardRange(ShardRange) returns (google.protobuf.Empty);
+
+  // Resharding RPCs
+  rpc MoveAccountOut(MoveAccountOutReq) returns (MoveAccountOutResp);
+  rpc MoveAccountIn(MoveAccountInReq)   returns (MoveAccountInResp);
 }

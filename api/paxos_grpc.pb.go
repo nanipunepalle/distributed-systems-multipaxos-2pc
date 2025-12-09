@@ -34,6 +34,8 @@ const (
 	PaxosReplica_Checkpoint_FullMethodName      = "/api.PaxosReplica/Checkpoint"
 	PaxosReplica_FetchCheckpoint_FullMethodName = "/api.PaxosReplica/FetchCheckpoint"
 	PaxosReplica_SetShardRange_FullMethodName   = "/api.PaxosReplica/SetShardRange"
+	PaxosReplica_MoveAccountOut_FullMethodName  = "/api.PaxosReplica/MoveAccountOut"
+	PaxosReplica_MoveAccountIn_FullMethodName   = "/api.PaxosReplica/MoveAccountIn"
 )
 
 // PaxosReplicaClient is the client API for PaxosReplica service.
@@ -54,6 +56,9 @@ type PaxosReplicaClient interface {
 	Checkpoint(ctx context.Context, in *CheckpointMsg, opts ...grpc.CallOption) (*CheckpointResp, error)
 	FetchCheckpoint(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*CheckpointMsg, error)
 	SetShardRange(ctx context.Context, in *ShardRange, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// Resharding RPCs
+	MoveAccountOut(ctx context.Context, in *MoveAccountOutReq, opts ...grpc.CallOption) (*MoveAccountOutResp, error)
+	MoveAccountIn(ctx context.Context, in *MoveAccountInReq, opts ...grpc.CallOption) (*MoveAccountInResp, error)
 }
 
 type paxosReplicaClient struct {
@@ -204,6 +209,26 @@ func (c *paxosReplicaClient) SetShardRange(ctx context.Context, in *ShardRange, 
 	return out, nil
 }
 
+func (c *paxosReplicaClient) MoveAccountOut(ctx context.Context, in *MoveAccountOutReq, opts ...grpc.CallOption) (*MoveAccountOutResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MoveAccountOutResp)
+	err := c.cc.Invoke(ctx, PaxosReplica_MoveAccountOut_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paxosReplicaClient) MoveAccountIn(ctx context.Context, in *MoveAccountInReq, opts ...grpc.CallOption) (*MoveAccountInResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MoveAccountInResp)
+	err := c.cc.Invoke(ctx, PaxosReplica_MoveAccountIn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaxosReplicaServer is the server API for PaxosReplica service.
 // All implementations must embed UnimplementedPaxosReplicaServer
 // for forward compatibility.
@@ -222,6 +247,9 @@ type PaxosReplicaServer interface {
 	Checkpoint(context.Context, *CheckpointMsg) (*CheckpointResp, error)
 	FetchCheckpoint(context.Context, *emptypb.Empty) (*CheckpointMsg, error)
 	SetShardRange(context.Context, *ShardRange) (*emptypb.Empty, error)
+	// Resharding RPCs
+	MoveAccountOut(context.Context, *MoveAccountOutReq) (*MoveAccountOutResp, error)
+	MoveAccountIn(context.Context, *MoveAccountInReq) (*MoveAccountInResp, error)
 	mustEmbedUnimplementedPaxosReplicaServer()
 }
 
@@ -273,6 +301,12 @@ func (UnimplementedPaxosReplicaServer) FetchCheckpoint(context.Context, *emptypb
 }
 func (UnimplementedPaxosReplicaServer) SetShardRange(context.Context, *ShardRange) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetShardRange not implemented")
+}
+func (UnimplementedPaxosReplicaServer) MoveAccountOut(context.Context, *MoveAccountOutReq) (*MoveAccountOutResp, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method MoveAccountOut not implemented")
+}
+func (UnimplementedPaxosReplicaServer) MoveAccountIn(context.Context, *MoveAccountInReq) (*MoveAccountInResp, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method MoveAccountIn not implemented")
 }
 func (UnimplementedPaxosReplicaServer) mustEmbedUnimplementedPaxosReplicaServer() {}
 func (UnimplementedPaxosReplicaServer) testEmbeddedByValue()                      {}
@@ -547,6 +581,42 @@ func _PaxosReplica_SetShardRange_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PaxosReplica_MoveAccountOut_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MoveAccountOutReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaxosReplicaServer).MoveAccountOut(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaxosReplica_MoveAccountOut_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaxosReplicaServer).MoveAccountOut(ctx, req.(*MoveAccountOutReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PaxosReplica_MoveAccountIn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MoveAccountInReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaxosReplicaServer).MoveAccountIn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaxosReplica_MoveAccountIn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaxosReplicaServer).MoveAccountIn(ctx, req.(*MoveAccountInReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PaxosReplica_ServiceDesc is the grpc.ServiceDesc for PaxosReplica service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -609,6 +679,14 @@ var PaxosReplica_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetShardRange",
 			Handler:    _PaxosReplica_SetShardRange_Handler,
+		},
+		{
+			MethodName: "MoveAccountOut",
+			Handler:    _PaxosReplica_MoveAccountOut_Handler,
+		},
+		{
+			MethodName: "MoveAccountIn",
+			Handler:    _PaxosReplica_MoveAccountIn_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

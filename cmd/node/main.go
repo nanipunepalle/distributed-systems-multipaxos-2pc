@@ -12,6 +12,7 @@ import (
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/paxos"
+	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/reshard"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/shard"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/twopc"
 )
@@ -50,6 +51,11 @@ func main() {
 
 	log.Printf("[BOOT] node_id=%s cluster=%s shard=%d addr=%s",
 		cfg.NodeID, cfg.ClusterID, cfg.ShardID, cfg.Addr)
+
+	// ----------------------------------------------------
+	// Initialize transaction logger with node-specific file
+	// ----------------------------------------------------
+	reshard.InitGlobalLogger(cfg.NodeID)
 
 	// ----------------------------------------------------
 	// Build shard mapping

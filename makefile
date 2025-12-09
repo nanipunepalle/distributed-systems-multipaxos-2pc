@@ -16,6 +16,8 @@ build:
 	go build -o $(BINDIR)/client    ./cmd/client
 	go build -o $(BINDIR)/runner    ./cmd/runner
 	go build -o $(BINDIR)/benchmark ./cmd/benchmark
+	go build -o $(BINDIR)/reshard   ./cmd/reshard
+	go build -o $(BINDIR)/inspect   ./cmd/inspect
 
 run: build
 	mkdir -p logs

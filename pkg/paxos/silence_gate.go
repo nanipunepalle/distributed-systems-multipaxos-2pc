@@ -18,11 +18,15 @@ func (g *Gate) SetSilenced(v bool) { g.silenced.Store(v) }
 
 // Allowlist of control RPCs that must remain accessible when silenced.
 var allowUnary = map[string]struct{}{
-	"/api.PaxosReplica/SetSilence":  {},
-	"/api.PaxosReplica/PrintLog":    {},
-	"/api.PaxosReplica/PrintDB":     {},
-	"/api.PaxosReplica/PrintStatus": {},
-	"/api.PaxosReplica/PrintView":   {},
+	"/api.PaxosReplica/SetSilence":     {},
+	"/api.PaxosReplica/PrintLog":       {},
+	"/api.PaxosReplica/PrintDB":        {},
+	"/api.PaxosReplica/PrintStatus":    {},
+	"/api.PaxosReplica/PrintView":      {},
+	"/api.PaxosReplica/Reshard":        {},
+	"/api.PaxosReplica/MoveAccountOut": {},
+	"/api.PaxosReplica/MoveAccountIn":  {},
+	"/api.BankService/Balance":         {}, // needed to get balance during reshard
 }
 
 // Unary interceptor blocks most RPCs when silenced, except allowlisted control calls.

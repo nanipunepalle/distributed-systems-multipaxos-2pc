@@ -8,6 +8,7 @@ import (
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/paxos"
+	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/reshard"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/twopc"
 )
 
@@ -141,6 +142,8 @@ func (b *BankService) Transfer(
 				CoordinatorAddr: b.replica.Addr(),
 			}, nil
 		}
+		// Log successful intra-shard transaction
+		reshard.LogTransaction(req.GetSender(), req.GetReceiver(), false)
 		return &api.TransferResp{
 			Ok:              true,
 			TxId:            txID,
@@ -192,6 +195,9 @@ func (b *BankService) Transfer(
 			CoordinatorAddr: b.replica.Addr(),
 		}, nil
 	}
+
+	// Log successful cross-shard transaction
+	reshard.LogTransaction(req.GetSender(), req.GetReceiver(), true)
 
 	return &api.TransferResp{
 		Ok:              true,

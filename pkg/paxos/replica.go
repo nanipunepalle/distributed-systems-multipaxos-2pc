@@ -838,6 +838,67 @@ func (r *Replica) SetShardRange(ctx context.Context, req *api.ShardRange) (*empt
 	return &emptypb.Empty{}, nil
 }
 
+// MoveAccountOut removes an account from this shard and returns its balance.
+// Used during resharding to move an account to another shard.
+func (r *Replica) MoveAccountOut(ctx context.Context, req *api.MoveAccountOutReq) (*api.MoveAccountOutResp, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	account := req.GetAccount()
+	if account == "" {
+		return &api.MoveAccountOutResp{Ok: false, Err: "empty account"}, nil
+	}
+
+	// Get the current balance
+	balance, exists := r.accStore.Get(account)
+	if !exists {
+		return &api.MoveAccountOutResp{Ok: false, Err: "account not found"}, nil
+	}
+
+	// Delete the account from this shard
+	if err := r.accStore.Delete(account); err != nil {
+		return &api.MoveAccountOutResp{Ok: false, Err: err.Error()}, nil
+	}
+
+	// Mark as no longer modified in this shard
+	delete(r.modifiedAccounts, account)
+
+	lg("RESHARD", r.id, "evt", "move_account_out", "account", account, "balance", balance)
+
+	return &api.MoveAccountOutResp{Ok: true, Balance: balance}, nil
+}
+
+// MoveAccountIn adds an account to this shard with the given balance.
+// Used during resharding to receive an account from another shard.
+func (r *Replica) MoveAccountIn(ctx context.Context, req *api.MoveAccountInReq) (*api.MoveAccountInResp, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	account := req.GetAccount()
+	balance := req.GetBalance()
+
+	if account == "" {
+		return &api.MoveAccountInResp{Ok: false, Err: "empty account"}, nil
+	}
+
+	// Check if account already exists
+	if _, exists := r.accStore.Get(account); exists {
+		return &api.MoveAccountInResp{Ok: false, Err: "account already exists"}, nil
+	}
+
+	// Create the account with the given balance
+	if err := r.accStore.Set(account, balance); err != nil {
+		return &api.MoveAccountInResp{Ok: false, Err: err.Error()}, nil
+	}
+
+	// Mark as modified
+	r.modifiedAccounts[account] = true
+
+	lg("RESHARD", r.id, "evt", "move_account_in", "account", account, "balance", balance)
+
+	return &api.MoveAccountInResp{Ok: true}, nil
+}
+
 // Run2PCPrepare is called during 2PC prepare phase.
 // Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
 // - Coordinator (sender's shard): checks balance, deducts from sender

@@ -89,6 +89,17 @@ func (s *AccountStore) Set(accountID string, balance int64) error {
 	})
 }
 
+// Delete removes an account from the store.
+func (s *AccountStore) Delete(accountID string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(accountsBucket)
+		if b == nil {
+			return fmt.Errorf("accounts bucket not found")
+		}
+		return b.Delete([]byte(accountID))
+	})
+}
+
 // Update atomically updates an account balance.
 // The updateFn receives the current balance (0 if not exists) and returns the new balance.
 func (s *AccountStore) Update(accountID string, updateFn func(current int64) int64) error {
