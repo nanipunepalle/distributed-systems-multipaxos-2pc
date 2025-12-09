@@ -86,13 +86,13 @@ type Stats struct {
 	mu sync.Mutex
 
 	// Counters
-	TotalOps       int64
-	SuccessOps     int64
-	FailedOps      int64
-	ReadOps        int64
-	WriteOps       int64
-	IntraShardOps  int64
-	CrossShardOps  int64
+	TotalOps      int64
+	SuccessOps    int64
+	FailedOps     int64
+	ReadOps       int64
+	WriteOps      int64
+	IntraShardOps int64
+	CrossShardOps int64
 
 	// Latencies (in microseconds)
 	Latencies []int64
@@ -387,37 +387,32 @@ func (b *Benchmark) executeBalance(ctx context.Context, account int) error {
 func (b *Benchmark) executeTransfer(ctx context.Context, sender, receiver int, amount int64) error {
 	shardID := b.getShardForAccount(sender)
 
-	// Try all nodes in the shard
-	var lastErr error
-	for _, addr := range shardNodes[shardID] {
-		conn, err := grpc.Dial(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		if err != nil {
-			lastErr = err
-			continue
-		}
-
-		client := api.NewBankServiceClient(conn)
-
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		resp, err := client.Transfer(ctx, &api.TransferReq{
-			Sender:   fmt.Sprintf("%d", sender),
-			Receiver: fmt.Sprintf("%d", receiver),
-			Amount:   int32(amount),
-		})
-		cancel()
-		conn.Close()
-
-		if err == nil {
-			if resp.GetOk() {
-				return nil
-			}
-			// Transaction failed but RPC succeeded
-			return fmt.Errorf("transfer failed: %s", resp.GetErr())
-		}
-		lastErr = err
+	// Reuse connection from pool
+	conn, err := b.getConnection(shardID)
+	if err != nil {
+		return err
 	}
 
-	return lastErr
+	client := api.NewBankServiceClient(conn)
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	resp, err := client.Transfer(ctx, &api.TransferReq{
+		Sender:   fmt.Sprintf("%d", sender),
+		Receiver: fmt.Sprintf("%d", receiver),
+		Amount:   int32(amount),
+	})
+
+	if err != nil {
+		return err
+	}
+
+	if resp.GetOk() {
+		return nil
+	}
+	// Transaction failed but RPC succeeded
+	return fmt.Errorf("transfer failed: %s", resp.GetErr())
 }
 
 func (b *Benchmark) worker(ctx context.Context, wg *sync.WaitGroup, warmup bool) {
@@ -516,7 +511,7 @@ func main() {
 	crossPct := flag.Float64("cross-pct", 50, "Percentage of cross-shard transactions (0-100)")
 	skewness := flag.Float64("skew", 0, "Data access skewness (0=uniform, 1=highly skewed)")
 	concurrency := flag.Int("workers", 10, "Number of concurrent workers")
-	duration := flag.Duration("duration", 30*time.Second, "Benchmark duration")
+	duration := flag.Duration("duration", 10*time.Second, "Benchmark duration")
 	warmup := flag.Duration("warmup", 5*time.Second, "Warmup duration before measurement")
 	minAmt := flag.Int64("min-amt", 1, "Minimum transfer amount")
 	maxAmt := flag.Int64("max-amt", 5, "Maximum transfer amount")

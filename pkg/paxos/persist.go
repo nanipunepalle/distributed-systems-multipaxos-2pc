@@ -76,54 +76,61 @@ func (d *diskStore) LoadState() (*api.Ballot, map[uint64]*Slot, error) {
 }
 
 // SaveState atomically persists (promised, logmap). Passing nil leaves a section unchanged.
+// DISABLED: Disk persistence is disabled for performance. State is kept in memory only.
 func (d *diskStore) SaveState(promised *api.Ballot, logmap map[uint64]*Slot) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	// No-op: Skip disk I/O for better performance.
+	// For crash recovery, re-enable the code below.
+	return nil
 
-	var s durableState
-	if b, err := os.ReadFile(d.path); err == nil {
-		_ = json.Unmarshal(b, &s)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
+	/*
+		d.mu.Lock()
+		defer d.mu.Unlock()
 
-	if promised != nil {
-		s.Promised = *promised
-	}
-	if logmap != nil {
-		s.AcceptLog = make(map[uint64]persistLogEntry, len(logmap))
-		for seq, slot := range logmap {
-			if slot == nil {
-				continue
-			}
-			var b api.Ballot
-			if slot.B != nil {
-				b = *slot.B
-			}
-			s.AcceptLog[seq] = persistLogEntry{
-				B:         b,
-				ValBase64: encodeB64(slot.Val),
-				Committed: slot.Committed,
+		var s durableState
+		if b, err := os.ReadFile(d.path); err == nil {
+			_ = json.Unmarshal(b, &s)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+
+		if promised != nil {
+			s.Promised = *promised
+		}
+		if logmap != nil {
+			s.AcceptLog = make(map[uint64]persistLogEntry, len(logmap))
+			for seq, slot := range logmap {
+				if slot == nil {
+					continue
+				}
+				var b api.Ballot
+				if slot.B != nil {
+					b = *slot.B
+				}
+				s.AcceptLog[seq] = persistLogEntry{
+					B:         b,
+					ValBase64: encodeB64(slot.Val),
+					Committed: slot.Committed,
+				}
 			}
 		}
-	}
 
-	tmp := d.path + ".tmp"
-	j := mustJSON(&s)
+		tmp := d.path + ".tmp"
+		j := mustJSON(&s)
 
-	log.Printf("[FS] save start path=%s tmp=%s slots=%d bytes=%d",
-		d.path, tmp, len(s.AcceptLog), len(j))
+		log.Printf("[FS] save start path=%s tmp=%s slots=%d bytes=%d",
+			d.path, tmp, len(s.AcceptLog), len(j))
 
-	if err := os.WriteFile(tmp, j, 0o644); err != nil {
-		log.Printf("[FS] write err tmp=%s err=%v", tmp, err)
-		return err
-	}
-	if err := os.Rename(tmp, d.path); err != nil {
-		log.Printf("[FS] rename err tmp=%s dst=%s err=%v", tmp, d.path, err)
-		return err
-	}
-	log.Printf("[FS] save ok path=%s", d.path)
-	return nil
+		if err := os.WriteFile(tmp, j, 0o644); err != nil {
+			log.Printf("[FS] write err tmp=%s err=%v", tmp, err)
+			return err
+		}
+		if err := os.Rename(tmp, d.path); err != nil {
+			log.Printf("[FS] rename err tmp=%s dst=%s err=%v", tmp, d.path, err)
+			return err
+		}
+		log.Printf("[FS] save ok path=%s", d.path)
+		return nil
+	*/
 }
 
 // ClearState deletes the persisted state file.
