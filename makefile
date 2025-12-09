@@ -12,9 +12,10 @@ proto:
 	  $(PROTO_FILES)
 
 build:
-	go build -o $(BINDIR)/node   ./cmd/node
-	go build -o $(BINDIR)/client ./cmd/client
-	go build -o $(BINDIR)/runner ./cmd/runner
+	go build -o $(BINDIR)/node      ./cmd/node
+	go build -o $(BINDIR)/client    ./cmd/client
+	go build -o $(BINDIR)/runner    ./cmd/runner
+	go build -o $(BINDIR)/benchmark ./cmd/benchmark
 
 run: build
 	mkdir -p logs
@@ -38,4 +39,23 @@ stop:
 clean:
 	rm -rf $(BINDIR) logs data
 
-.PHONY: all proto build run-nodes stop-nodes clean
+# Benchmark targets
+bench: build
+	$(BINDIR)/benchmark
+
+bench-read-heavy: build
+	$(BINDIR)/benchmark -read-pct=80 -cross-pct=50 -skew=0
+
+bench-write-heavy: build
+	$(BINDIR)/benchmark -read-pct=20 -cross-pct=50 -skew=0
+
+bench-cross-shard: build
+	$(BINDIR)/benchmark -read-pct=0 -cross-pct=100 -skew=0
+
+bench-intra-shard: build
+	$(BINDIR)/benchmark -read-pct=0 -cross-pct=0 -skew=0
+
+bench-skewed: build
+	$(BINDIR)/benchmark -read-pct=50 -cross-pct=50 -skew=0.9
+
+.PHONY: all proto build run stop clean bench bench-read-heavy bench-write-heavy bench-cross-shard bench-intra-shard bench-skewed
