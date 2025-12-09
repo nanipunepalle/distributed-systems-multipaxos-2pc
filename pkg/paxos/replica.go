@@ -345,14 +345,10 @@ func (r *Replica) applyOnceLocked(cr *api.ClientReq, s uint64) {
 	to := cr.GetTx().GetReceiver()
 	amt := cr.GetTx().GetAmount()
 
-	var success bool
-	fromBal, _ := r.accStore.Get(from)
-	if fromBal >= int64(amt) {
-		_ = r.accStore.Set(from, fromBal-int64(amt))
-		toBal, _ := r.accStore.Get(to)
-		_ = r.accStore.Set(to, toBal+int64(amt))
-		success = true
+	// Use atomic Transfer - single bbolt transaction instead of 2 separate Set calls
+	success, _ := r.accStore.Transfer(from, to, int64(amt))
 
+	if success {
 		// Track modified accounts on ALL replicas (not just leader)
 		// so PrintDB works consistently across the cluster.
 		if from != "" {
@@ -361,8 +357,6 @@ func (r *Replica) applyOnceLocked(cr *api.ClientReq, s uint64) {
 		if to != "" {
 			r.modifiedAccounts[to] = true
 		}
-	} else {
-		success = false
 	}
 
 	// Release intra-shard locks after execution.

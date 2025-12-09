@@ -28,7 +28,12 @@ func NewAccountStore(dataDir, nodeID string) (*AccountStore, error) {
 	}
 
 	dbPath := filepath.Join(dataDir, "accounts.db")
-	db, err := bolt.Open(dbPath, 0600, nil)
+	// Use NoSync for performance - trades durability for speed
+	// In production, you might want to disable this or use NoFreelistSync instead
+	opts := &bolt.Options{
+		NoSync: true, // Skip fsync for better performance
+	}
+	db, err := bolt.Open(dbPath, 0600, opts)
 	if err != nil {
 		return nil, fmt.Errorf("open bbolt db: %w", err)
 	}
@@ -197,6 +202,51 @@ func (s *AccountStore) BatchUpdate(updates map[string]int64) error {
 		}
 		return nil
 	})
+}
+
+// Transfer atomically transfers amount from sender to receiver.
+// Returns (success, error) - success is false if insufficient funds.
+// This uses a single bbolt transaction for both updates.
+func (s *AccountStore) Transfer(sender, receiver string, amount int64) (bool, error) {
+	var success bool
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(accountsBucket)
+		if b == nil {
+			return fmt.Errorf("accounts bucket not found")
+		}
+
+		// Get sender balance
+		senderVal := b.Get([]byte(sender))
+		var senderBal int64
+		if senderVal != nil {
+			senderBal = bytesToInt64(senderVal)
+		}
+
+		// Check sufficient funds
+		if senderBal < amount {
+			success = false
+			return nil // Not an error, just insufficient funds
+		}
+
+		// Get receiver balance
+		receiverVal := b.Get([]byte(receiver))
+		var receiverBal int64
+		if receiverVal != nil {
+			receiverBal = bytesToInt64(receiverVal)
+		}
+
+		// Update both balances atomically
+		if err := b.Put([]byte(sender), int64ToBytes(senderBal-amount)); err != nil {
+			return err
+		}
+		if err := b.Put([]byte(receiver), int64ToBytes(receiverBal+amount)); err != nil {
+			return err
+		}
+
+		success = true
+		return nil
+	})
+	return success, err
 }
 
 // Count returns the number of accounts in the store.
