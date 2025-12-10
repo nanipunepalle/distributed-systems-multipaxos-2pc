@@ -13,22 +13,37 @@
 //   execute  - Execute shard redistribution (moves data)
 //
 // Examples:
-//   go run cmd/reshard/main.go analyze -txlog=data/txlog.json
-//   go run cmd/reshard/main.go plan -txlog=data/txlog.json -output=reshard_plan.json
+//   go run cmd/reshard/main.go analyze
+//   go run cmd/reshard/main.go plan -output=reshard_plan.json
 //   go run cmd/reshard/main.go execute -plan=reshard_plan.json
 
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/reshard"
+	"google.golang.org/grpc"
 )
+
+// ClientConfig matches configs/client.json
+type ClientConfig struct {
+	Clusters      map[int][]string `json:"clusters"`       // shardID → node addresses
+	TotalAccounts int              `json:"total_accounts"` // total number of accounts
+}
+
+// Global config loaded from client.json
+var globalConfig ClientConfig
+var numShards int
+var totalAccounts int
 
 func main() {
 	if len(os.Args) < 2 {
@@ -68,32 +83,97 @@ Commands:
   execute   Execute shard redistribution (moves data)
 
 Examples:
-  reshard analyze -txlog=data/txlog.json
-  reshard plan -txlog=data/txlog.json -output=plan.json
+  reshard analyze
+  reshard plan -output=plan.json
   reshard execute -plan=plan.json
 
 Flags for 'analyze':
-  -txlog string    Path to transaction log file (default: data/txlog.json)
+  -config string   Path to client config (default: configs/client.json)
+  -txlog string    Path to transaction log directory (default: data)
 
 Flags for 'plan':
-  -txlog string    Path to transaction log file
-  -output string   Output file for redistribution plan
+  -config string     Path to client config (default: configs/client.json)
+  -txlog string      Path to transaction log directory (default: data)
+  -output string     Output file for redistribution plan
   -algorithm string  Algorithm: "fm" or "lp" (default: fm)
-  -imbalance float  Max allowed imbalance (default: 0.1)
+  -imbalance float   Max allowed imbalance (default: 0.1)
 
 Flags for 'execute':
+  -config string   Path to client config (default: configs/client.json)
   -plan string     Path to redistribution plan
-  -nodes string    Comma-separated node addresses
+  -dry-run         Show what would be done without executing
 `)
+}
+
+func loadConfig(configPath string) error {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+
+	// First unmarshal to get raw clusters (string keys)
+	var rawCfg struct {
+		Clusters      map[string][]string `json:"clusters"`
+		TotalAccounts int                 `json:"total_accounts"`
+	}
+	if err := json.Unmarshal(data, &rawCfg); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+
+	// Convert string keys to int
+	globalConfig.Clusters = make(map[int][]string)
+	for k, v := range rawCfg.Clusters {
+		var shardID int
+		fmt.Sscanf(k, "%d", &shardID)
+		globalConfig.Clusters[shardID] = v
+	}
+	globalConfig.TotalAccounts = rawCfg.TotalAccounts
+
+	// Set global values
+	numShards = len(globalConfig.Clusters)
+	if numShards == 0 {
+		numShards = 3
+	}
+	totalAccounts = globalConfig.TotalAccounts
+	if totalAccounts == 0 {
+		totalAccounts = 9000
+	}
+
+	// Configure reshard package
+	reshard.SetReshardConfig(numShards, totalAccounts)
+
+	return nil
+}
+
+func shardForAccount(id int) int {
+	if id < 1 || id > totalAccounts {
+		return 0
+	}
+	accountsPerShard := totalAccounts / numShards
+	shard := ((id - 1) / accountsPerShard) + 1
+	if shard > numShards {
+		shard = numShards
+	}
+	return shard
 }
 
 func analyzeCmd(args []string) {
 	fs := flag.NewFlagSet("analyze", flag.ExitOnError)
+	configPath := fs.String("config", "configs/client.json", "Path to client config")
 	txlogPath := fs.String("txlog", "data", "Path to transaction log directory")
 	fs.Parse(args)
 
+	if err := loadConfig(*configPath); err != nil {
+		fmt.Printf("⚠️  Warning: %v (using defaults)\n", err)
+		numShards = 3
+		totalAccounts = 9000
+		reshard.SetReshardConfig(numShards, totalAccounts)
+	}
+
 	fmt.Println("\n📊 Analyzing Transaction Log...")
-	fmt.Printf("   Source: %s/txlog-*.json\n\n", *txlogPath)
+	fmt.Printf("   Config: %s\n", *configPath)
+	fmt.Printf("   Source: %s/txlog-*.json\n", *txlogPath)
+	fmt.Printf("   Clusters: %d, Accounts: %d\n\n", numShards, totalAccounts)
 
 	// Load all transaction logs from all nodes
 	records, err := reshard.LoadAllTxLogs(*txlogPath)
@@ -150,7 +230,7 @@ func analyzeCmd(args []string) {
 	}
 
 	// Build hypergraph and show current state
-	h := reshard.NewHypergraph(records, 3)
+	h := reshard.NewHypergraph(records, numShards)
 	stats := h.Stats()
 
 	fmt.Printf("\n📐 Hypergraph Structure:\n")
@@ -159,7 +239,7 @@ func analyzeCmd(args []string) {
 	fmt.Printf("   Current Cut Size:    %d (cross-shard edges)\n", stats.CutSize)
 
 	fmt.Printf("\n📦 Current Shard Distribution:\n")
-	for shard := 1; shard <= 3; shard++ {
+	for shard := 1; shard <= numShards; shard++ {
 		size := stats.PartitionSizes[shard]
 		fmt.Printf("   Shard %d: %d accounts\n", shard, size)
 	}
@@ -174,14 +254,24 @@ func analyzeCmd(args []string) {
 
 func planCmd(args []string) {
 	fs := flag.NewFlagSet("plan", flag.ExitOnError)
+	configPath := fs.String("config", "configs/client.json", "Path to client config")
 	txlogPath := fs.String("txlog", "data", "Path to transaction log directory")
 	outputPath := fs.String("output", "reshard_plan.json", "Output file for plan")
 	algorithm := fs.String("algorithm", "fm", "Algorithm: fm (Fiduccia-Mattheyses) or lp (Label Propagation)")
 	imbalance := fs.Float64("imbalance", 0.1, "Max allowed imbalance (0.0-1.0)")
 	fs.Parse(args)
 
+	if err := loadConfig(*configPath); err != nil {
+		fmt.Printf("⚠️  Warning: %v (using defaults)\n", err)
+		numShards = 3
+		totalAccounts = 9000
+		reshard.SetReshardConfig(numShards, totalAccounts)
+	}
+
 	fmt.Println("\n🔄 Computing Shard Redistribution Plan...")
+	fmt.Printf("   Config:          %s\n", *configPath)
 	fmt.Printf("   Transaction Log: %s/txlog-*.json\n", *txlogPath)
+	fmt.Printf("   Clusters:        %d\n", numShards)
 	fmt.Printf("   Algorithm:       %s\n", *algorithm)
 	fmt.Printf("   Max Imbalance:   %.0f%%\n\n", *imbalance*100)
 
@@ -203,9 +293,9 @@ func planCmd(args []string) {
 	case "fm":
 		cfg := reshard.DefaultPartitionConfig()
 		cfg.MaxImbalance = *imbalance
-		result = reshard.Partition(records, 3, cfg)
+		result = reshard.Partition(records, numShards, cfg)
 	case "lp":
-		result = reshard.QuickPartition(records, 3)
+		result = reshard.QuickPartition(records, numShards)
 	default:
 		fmt.Printf("❌ Unknown algorithm: %s\n", *algorithm)
 		os.Exit(1)
@@ -232,7 +322,7 @@ func planCmd(args []string) {
 	for _, shard := range result.Partition {
 		sizes[shard]++
 	}
-	for shard := 1; shard <= 3; shard++ {
+	for shard := 1; shard <= numShards; shard++ {
 		fmt.Printf("   Shard %d: %d accounts\n", shard, sizes[shard])
 	}
 
@@ -245,7 +335,7 @@ func planCmd(args []string) {
 				fmt.Printf("   ... and %d more\n", len(result.Moves)-20)
 				break
 			}
-			oldShard := currentShardForAccount(acc)
+			oldShard := shardForAccount(parseAccountID(acc))
 			fmt.Printf("   Account %s: Shard %d → Shard %d\n", acc, oldShard, newShard)
 			count++
 		}
@@ -253,11 +343,13 @@ func planCmd(args []string) {
 
 	// Save plan to file
 	plan := ReshardPlan{
-		Moves:          result.Moves,
-		InitialCut:     result.InitialCutSize,
-		FinalCut:       result.FinalCutSize,
-		Algorithm:      *algorithm,
+		Moves:           result.Moves,
+		InitialCut:      result.InitialCutSize,
+		FinalCut:        result.FinalCutSize,
+		Algorithm:       *algorithm,
 		NumTransactions: len(records),
+		NumShards:       numShards,
+		TotalAccounts:   totalAccounts,
 	}
 
 	planData, _ := json.MarshalIndent(plan, "", "  ")
@@ -273,14 +365,19 @@ func planCmd(args []string) {
 
 func executeCmd(args []string) {
 	fs := flag.NewFlagSet("execute", flag.ExitOnError)
+	configPath := fs.String("config", "configs/client.json", "Path to client config")
 	planPath := fs.String("plan", "reshard_plan.json", "Path to redistribution plan")
-	nodesArg := fs.String("nodes", "127.0.0.1:5001,127.0.0.1:5004,127.0.0.1:5007", "Comma-separated node addresses")
 	dryRun := fs.Bool("dry-run", false, "Show what would be done without executing")
 	fs.Parse(args)
 
+	if err := loadConfig(*configPath); err != nil {
+		fmt.Printf("❌ Error loading config: %v\n", err)
+		os.Exit(1)
+	}
+
 	fmt.Println("\n🚀 Executing Shard Redistribution...")
-	fmt.Printf("   Plan: %s\n", *planPath)
-	fmt.Printf("   Nodes: %s\n\n", *nodesArg)
+	fmt.Printf("   Config: %s\n", *configPath)
+	fmt.Printf("   Plan:   %s\n\n", *planPath)
 
 	// Load plan
 	planData, err := os.ReadFile(*planPath)
@@ -295,55 +392,149 @@ func executeCmd(args []string) {
 		os.Exit(1)
 	}
 
+	// Override global settings from plan if specified
+	if plan.NumShards > 0 {
+		numShards = plan.NumShards
+	}
+	if plan.TotalAccounts > 0 {
+		totalAccounts = plan.TotalAccounts
+	}
+
 	fmt.Printf("📋 Plan Summary:\n")
-	fmt.Printf("   Accounts to move:   %d\n", len(plan.Moves))
+	fmt.Printf("   Accounts to move:       %d\n", len(plan.Moves))
 	fmt.Printf("   Expected cut reduction: %d → %d\n", plan.InitialCut, plan.FinalCut)
+	fmt.Printf("   Clusters: %d\n", numShards)
 
 	if *dryRun {
-		fmt.Println("\n⚠️  DRY RUN - No changes will be made")
+		fmt.Println("\n⚠️  DRY RUN - No changes will be made\n")
 		for acc, newShard := range plan.Moves {
-			oldShard := currentShardForAccount(acc)
-			fmt.Printf("   Would move account %s: Shard %d → Shard %d\n", acc, oldShard, newShard)
+			oldShard := shardForAccount(parseAccountID(acc))
+			fmt.Printf("   (%s, %d, %d)\n", acc, oldShard, newShard)
 		}
 		return
 	}
 
-	// TODO: Implement actual data migration
-	// This would involve:
-	// 1. Connect to source shard leader
-	// 2. Get account balance
-	// 3. Delete from source shard
-	// 4. Insert into target shard
-	// 5. Update shard mapping
+	// Execute moves
+	fmt.Println("\n🚚 Moving accounts...\n")
+	successCount := 0
+	failCount := 0
 
-	fmt.Println("\n⚠️  Data migration not yet implemented")
-	fmt.Println("   The plan has been computed. Manual migration required.")
-	fmt.Println("   See the plan file for accounts to move.")
+	// Sort moves by account for consistent output
+	type moveInfo struct {
+		account  string
+		oldShard int
+		newShard int
+	}
+	var moves []moveInfo
+	for account, newShard := range plan.Moves {
+		oldShard := shardForAccount(parseAccountID(account))
+		moves = append(moves, moveInfo{account, oldShard, newShard})
+	}
+	sort.Slice(moves, func(i, j int) bool {
+		return parseAccountID(moves[i].account) < parseAccountID(moves[j].account)
+	})
 
-	_ = nodesArg // Will be used when migration is implemented
+	for _, m := range moves {
+		success := executeMove(m.account, m.oldShard, m.newShard)
+		if success {
+			fmt.Printf("   (%s, %d, %d) ✓\n", m.account, m.oldShard, m.newShard)
+			successCount++
+		} else {
+			fmt.Printf("   (%s, %d, %d) ✗ FAILED\n", m.account, m.oldShard, m.newShard)
+			failCount++
+		}
+	}
+
+	fmt.Printf("\n✅ Reshard complete: %d successful, %d failed\n", successCount, failCount)
+}
+
+// executeMove moves an account from source shard to destination shard
+func executeMove(account string, srcShard, dstShard int) bool {
+	srcNodes := globalConfig.Clusters[srcShard]
+	dstNodes := globalConfig.Clusters[dstShard]
+
+	if len(srcNodes) == 0 || len(dstNodes) == 0 {
+		return false
+	}
+
+	// Get balance from source
+	var balance int64
+	var gotBalance bool
+
+	for _, srcAddr := range srcNodes {
+		conn, err := grpc.Dial(srcAddr, grpc.WithInsecure())
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		resp, err := api.NewBankServiceClient(conn).Balance(ctx, &api.BalanceReq{Account: account})
+		cancel()
+		conn.Close()
+
+		if err == nil && resp.GetOk() {
+			balance = resp.GetBalance()
+			gotBalance = true
+			break
+		}
+	}
+
+	if !gotBalance {
+		return false
+	}
+
+	// Move OUT from ALL source nodes
+	srcSuccessCount := 0
+	for _, srcAddr := range srcNodes {
+		conn, err := grpc.Dial(srcAddr, grpc.WithInsecure())
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		resp, err := api.NewPaxosReplicaClient(conn).MoveAccountOut(ctx, &api.MoveAccountOutReq{Account: account})
+		cancel()
+		conn.Close()
+
+		if err == nil && resp.GetOk() {
+			srcSuccessCount++
+		}
+	}
+
+	if srcSuccessCount == 0 {
+		return false
+	}
+
+	// Move IN to ALL destination nodes
+	dstSuccessCount := 0
+	for _, dstAddr := range dstNodes {
+		conn, err := grpc.Dial(dstAddr, grpc.WithInsecure())
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		resp, err := api.NewPaxosReplicaClient(conn).MoveAccountIn(ctx, &api.MoveAccountInReq{
+			Account: account,
+			Balance: balance,
+		})
+		cancel()
+		conn.Close()
+
+		if err == nil && resp.GetOk() {
+			dstSuccessCount++
+		}
+	}
+
+	return srcSuccessCount > 0 && dstSuccessCount > 0
 }
 
 // ReshardPlan holds the redistribution plan.
 type ReshardPlan struct {
-	Moves           map[string]int `json:"moves"`            // account -> new shard
+	Moves           map[string]int `json:"moves"` // account -> new shard
 	InitialCut      int            `json:"initial_cut"`
 	FinalCut        int            `json:"final_cut"`
 	Algorithm       string         `json:"algorithm"`
 	NumTransactions int            `json:"num_transactions"`
-}
-
-func loadTxLog(path string) ([]reshard.TxRecord, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	var records []reshard.TxRecord
-	if err := json.Unmarshal(data, &records); err != nil {
-		return nil, err
-	}
-
-	return records, nil
+	NumShards       int            `json:"num_shards"`
+	TotalAccounts   int            `json:"total_accounts"`
 }
 
 func pct(n, total int) float64 {
@@ -353,21 +544,12 @@ func pct(n, total int) float64 {
 	return float64(n) / float64(total) * 100
 }
 
-func currentShardForAccount(acc string) int {
+func parseAccountID(acc string) int {
 	id := 0
 	for _, c := range acc {
 		if c >= '0' && c <= '9' {
 			id = id*10 + int(c-'0')
 		}
 	}
-	switch {
-	case id >= 1 && id <= 3000:
-		return 1
-	case id >= 3001 && id <= 6000:
-		return 2
-	case id >= 6001 && id <= 9000:
-		return 3
-	default:
-		return 1
-	}
+	return id
 }

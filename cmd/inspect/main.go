@@ -22,20 +22,29 @@ import (
 // ---------------------------------------------
 
 type ClientConfig struct {
-	Clusters map[int][]string `json:"clusters"` // shardID → node addresses
+	Clusters      map[int][]string `json:"clusters"`       // shardID → node addresses
+	TotalAccounts int              `json:"total_accounts"` // total number of accounts
 }
 
-// Range-based shard mapping
-func shardForID(id int) int {
-	switch {
-	case id >= 1 && id <= 3000:
-		return 1
-	case id >= 3001 && id <= 6000:
-		return 2
-	case id >= 6001 && id <= 9000:
-		return 3
+// Dynamic shard mapping based on config
+func shardForID(cfg ClientConfig, id int) int {
+	numShards := len(cfg.Clusters)
+	if numShards == 0 {
+		numShards = 3 // fallback
 	}
-	return 0
+	totalAccounts := cfg.TotalAccounts
+	if totalAccounts == 0 {
+		totalAccounts = 9000 // fallback
+	}
+	if id < 1 || id > totalAccounts {
+		return 0
+	}
+	accountsPerShard := totalAccounts / numShards
+	shard := ((id - 1) / accountsPerShard) + 1
+	if shard > numShards {
+		shard = numShards
+	}
+	return shard
 }
 
 func dial(addr string) (*grpc.ClientConn, error) {
@@ -47,7 +56,7 @@ func dial(addr string) (*grpc.ClientConn, error) {
 // ---------------------------------------------
 
 func runPrintBalance(cfg ClientConfig, id int) {
-	shard := shardForID(id)
+	shard := shardForID(cfg, id)
 	if shard == 0 {
 		fmt.Printf("Invalid ID %d\n", id)
 		return
@@ -89,7 +98,15 @@ func runPrintBalance(cfg ClientConfig, id int) {
 func runPrintDB(cfg ClientConfig) {
 	fmt.Println("PrintDB() OUTPUT:\n")
 
-	for shard, nodes := range cfg.Clusters {
+	// Sort shards for consistent ordering
+	shards := make([]int, 0, len(cfg.Clusters))
+	for shard := range cfg.Clusters {
+		shards = append(shards, shard)
+	}
+	sort.Ints(shards)
+
+	for _, shard := range shards {
+		nodes := cfg.Clusters[shard]
 		fmt.Printf("Cluster %d:\n", shard)
 
 		for _, addr := range nodes {
@@ -127,7 +144,15 @@ func runPrintDB(cfg ClientConfig) {
 func runPrintView(cfg ClientConfig) {
 	fmt.Println("PrintView() OUTPUT:\n")
 
-	for shard, nodes := range cfg.Clusters {
+	// Sort shards for consistent ordering
+	shards := make([]int, 0, len(cfg.Clusters))
+	for shard := range cfg.Clusters {
+		shards = append(shards, shard)
+	}
+	sort.Ints(shards)
+
+	for _, shard := range shards {
+		nodes := cfg.Clusters[shard]
 		fmt.Printf("Cluster %d:\n", shard)
 
 		for _, addr := range nodes {
@@ -193,8 +218,12 @@ func runPrintReshard(cfg ClientConfig, txlogPath string, dryRun bool) {
 	fmt.Printf("Loaded %d transactions from data/txlog-*.json\n\n", len(records))
 
 	// Compute the reshard plan using FM algorithm
+	numShards := len(cfg.Clusters)
+	if numShards == 0 {
+		numShards = 3 // fallback
+	}
 	partCfg := reshard.DefaultPartitionConfig()
-	result := reshard.Partition(records, 3, partCfg)
+	result := reshard.Partition(records, numShards, partCfg)
 
 	fmt.Printf("Optimization: Cut %d → %d (%.1f%% improvement)\n",
 		result.InitialCutSize, result.FinalCutSize,
@@ -208,13 +237,13 @@ func runPrintReshard(cfg ClientConfig, txlogPath string, dryRun bool) {
 
 	// Sort moves by account for consistent output
 	type moveInfo struct {
-		account   string
-		oldShard  int
-		newShard  int
+		account  string
+		oldShard int
+		newShard int
 	}
 	var moves []moveInfo
 	for account, newShard := range result.Moves {
-		oldShard := shardForID(parseAccountID(account))
+		oldShard := shardForID(cfg, parseAccountID(account))
 		moves = append(moves, moveInfo{account, oldShard, newShard})
 	}
 	sort.Slice(moves, func(i, j int) bool {

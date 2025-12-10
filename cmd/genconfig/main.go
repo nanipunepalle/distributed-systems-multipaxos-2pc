@@ -19,6 +19,7 @@ type NodeConfig struct {
 	Peers         []PeerInfo `json:"peers"`
 	AllNodes      []NodeInfo `json:"all_nodes"`
 	InitialLeader bool       `json:"initial_leader"`
+	TotalAccounts int        `json:"total_accounts"`
 }
 
 // PeerInfo for peers array (includes node_id)
@@ -29,10 +30,11 @@ type PeerInfo struct {
 
 // ClientConfig for client.json (matches runner's expected format)
 type ClientConfig struct {
-	Bootstrap []string            `json:"bootstrap"`
-	ShardMap  map[string]int      `json:"shard_map"`
-	Nodes     map[string]string   `json:"nodes"`
-	Clusters  map[string][]string `json:"clusters"`
+	Bootstrap     []string            `json:"bootstrap"`
+	ShardMap      map[string]int      `json:"shard_map"`
+	Nodes         map[string]string   `json:"nodes"`
+	Clusters      map[string][]string `json:"clusters"`
+	TotalAccounts int                 `json:"total_accounts"`
 }
 
 // NodeInfo for all_nodes in node configs
@@ -139,6 +141,7 @@ func main() {
 				Peers:         peers,
 				AllNodes:      allNodes,
 				InitialLeader: node.isLeader,
+				TotalAccounts: *totalAccounts,
 			}
 
 			filename := filepath.Join(*outDir, fmt.Sprintf("node%d.json", fileNum))
@@ -158,10 +161,11 @@ func main() {
 
 	// Write client.json in runner-compatible format
 	clientCfg := ClientConfig{
-		Bootstrap: make([]string, 0, *clusters),
-		ShardMap:  make(map[string]int),
-		Nodes:     make(map[string]string),
-		Clusters:  make(map[string][]string),
+		Bootstrap:     make([]string, 0, *clusters),
+		ShardMap:      make(map[string]int),
+		Nodes:         make(map[string]string),
+		Clusters:      make(map[string][]string),
+		TotalAccounts: *totalAccounts,
 	}
 
 	// Build bootstrap (leader addresses) and clusters

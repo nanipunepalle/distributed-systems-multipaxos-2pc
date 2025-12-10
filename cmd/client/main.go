@@ -16,10 +16,11 @@ import (
 )
 
 type ClientConfig struct {
-	Bootstrap []string            `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
-	ShardMap  map[string]int      `json:"shard_map"` // account→shard (or prefix→shard)
-	Nodes     map[string]string   `json:"nodes"`
-	Clusters  map[string][]string `json:"clusters"` // shardID ("1") -> [addr1, addr2, addr3]
+	Bootstrap     []string            `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
+	ShardMap      map[string]int      `json:"shard_map"` // account→shard (or prefix→shard)
+	Nodes         map[string]string   `json:"nodes"`
+	Clusters      map[string][]string `json:"clusters"`       // shardID ("1") -> [addr1, addr2, addr3]
+	TotalAccounts int                 `json:"total_accounts"` // total number of accounts
 }
 
 func main() {
@@ -94,7 +95,10 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 	if numShards == 0 {
 		numShards = 3 // Default fallback
 	}
-	totalAccounts := 9000 // Default total accounts
+	totalAccounts := cfg.TotalAccounts
+	if totalAccounts == 0 {
+		totalAccounts = 9000 // Default for backward compatibility
+	}
 	accountsPerShard := totalAccounts / numShards
 
 	// --- Primary path: numeric id ---

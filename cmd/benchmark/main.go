@@ -42,18 +42,12 @@ import (
 	api "github.com/nanipunepalle/2pc-nanipunepalle/api"
 )
 
-// NodeInfo matches the structure from client.json
-type NodeInfo struct {
-	NodeID        string `json:"node_id"`
-	ClusterID     string `json:"cluster_id"`
-	ShardID       uint32 `json:"shard_id"`
-	Addr          string `json:"addr"`
-	InitialLeader bool   `json:"initial_leader"`
-}
-
 // ClientConfig matches configs/client.json
 type ClientConfig struct {
-	Nodes []NodeInfo `json:"nodes"`
+	Bootstrap     []string            `json:"bootstrap"`
+	Nodes         map[string]string   `json:"nodes"`
+	Clusters      map[string][]string `json:"clusters"`
+	TotalAccounts int                 `json:"total_accounts"`
 }
 
 // ClusterTopology holds dynamically loaded cluster info
@@ -76,6 +70,11 @@ func loadTopology(configPath string, totalAccounts int) (*ClusterTopology, error
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
+	// Use total_accounts from config if available, otherwise use flag value
+	if cfg.TotalAccounts > 0 {
+		totalAccounts = cfg.TotalAccounts
+	}
+
 	// Build topology from config
 	topo := &ClusterTopology{
 		TotalAccounts:  totalAccounts,
@@ -84,20 +83,24 @@ func loadTopology(configPath string, totalAccounts int) (*ClusterTopology, error
 		ShardNodes:     make(map[int][]string),
 	}
 
-	// Find max shard ID to determine number of shards
-	maxShard := 0
-	for _, n := range cfg.Nodes {
-		shardID := int(n.ShardID)
-		if shardID > maxShard {
-			maxShard = shardID
-		}
-		topo.ShardNodes[shardID] = append(topo.ShardNodes[shardID], n.Addr)
-		if n.InitialLeader {
-			topo.ShardBootstrap[shardID] = n.Addr
+	// Parse clusters map (string keys to int)
+	for shardStr, nodes := range cfg.Clusters {
+		var shardID int
+		fmt.Sscanf(shardStr, "%d", &shardID)
+		topo.ShardNodes[shardID] = nodes
+		// First node in each cluster is the leader (bootstrap)
+		if len(nodes) > 0 {
+			topo.ShardBootstrap[shardID] = nodes[0]
 		}
 	}
 
-	topo.NumShards = maxShard
+	// Use bootstrap addresses if available (more accurate)
+	for i, addr := range cfg.Bootstrap {
+		shardID := i + 1
+		topo.ShardBootstrap[shardID] = addr
+	}
+
+	topo.NumShards = len(cfg.Clusters)
 
 	// Calculate shard ranges
 	accountsPerShard := totalAccounts / topo.NumShards
@@ -336,6 +339,10 @@ type Benchmark struct {
 
 	// Per-shard Zipfian generators
 	generators map[int]*ZipfianGenerator
+
+	// For transaction-count mode
+	txnCounter int64         // current transaction count
+	stopCh     chan struct{} // signal to stop workers
 }
 
 func NewBenchmark(cfg Config) *Benchmark {
@@ -344,6 +351,7 @@ func NewBenchmark(cfg Config) *Benchmark {
 		stats:      &Stats{},
 		conns:      make(map[int]*grpc.ClientConn),
 		generators: make(map[int]*ZipfianGenerator),
+		stopCh:     make(chan struct{}),
 	}
 }
 
@@ -414,9 +422,6 @@ func (b *Benchmark) generateTransaction(rng *rand.Rand) (isRead, isCrossShard bo
 	// Decide read vs write
 	isRead = rng.Float64()*100 < b.cfg.ReadPct
 
-	// Decide intra vs cross shard
-	isCrossShard = rng.Float64()*100 < b.cfg.CrossPct
-
 	// Get number of shards dynamically
 	numShards := len(shardRanges)
 	if numShards == 0 {
@@ -428,9 +433,14 @@ func (b *Benchmark) generateTransaction(rng *rand.Rand) (isRead, isCrossShard bo
 	sender = b.generators[senderShard].Next()
 
 	if isRead {
-		// For read, we only need sender
+		// For read (Balance), no cross-shard concept - it's a single-account operation
+		isCrossShard = false
 		return
 	}
+
+	// For write (Transfer), decide intra vs cross shard
+	// CrossPct applies ONLY to write transactions
+	isCrossShard = rng.Float64()*100 < b.cfg.CrossPct
 
 	// For write, pick receiver
 	if isCrossShard {
@@ -508,10 +518,21 @@ func (b *Benchmark) worker(ctx context.Context, wg *sync.WaitGroup, warmup bool)
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 
 	for {
+		// Check if we should stop
 		select {
 		case <-ctx.Done():
 			return
+		case <-b.stopCh:
+			return
 		default:
+		}
+
+		// For count-based mode (non-warmup), check if we've reached the limit
+		if !warmup && b.cfg.NumTransactions > 0 {
+			count := atomic.AddInt64(&b.txnCounter, 1)
+			if count > int64(b.cfg.NumTransactions) {
+				return
+			}
 		}
 
 		isRead, isCrossShard, sender, receiver, amount := b.generateTransaction(rng)
@@ -556,10 +577,14 @@ func (b *Benchmark) Run() error {
 	fmt.Println("\n🚀 Starting benchmark...")
 	fmt.Printf("   Configuration:\n")
 	fmt.Printf("   - Read %%:        %.0f%%\n", b.cfg.ReadPct)
-	fmt.Printf("   - Cross-shard %%: %.0f%%\n", b.cfg.CrossPct)
+	fmt.Printf("   - Cross-shard %%: %.0f%% (of write transactions)\n", b.cfg.CrossPct)
 	fmt.Printf("   - Skewness:      %.2f\n", b.cfg.Skewness)
 	fmt.Printf("   - Concurrency:   %d workers\n", b.cfg.Concurrency)
-	fmt.Printf("   - Duration:      %s\n", b.cfg.Duration)
+	if b.cfg.NumTransactions > 0 {
+		fmt.Printf("   - Transactions:  %d\n", b.cfg.NumTransactions)
+	} else {
+		fmt.Printf("   - Duration:      %s\n", b.cfg.Duration)
+	}
 
 	// Warmup phase
 	if b.cfg.WarmupDuration > 0 {
@@ -575,17 +600,34 @@ func (b *Benchmark) Run() error {
 	}
 
 	// Main benchmark phase
-	fmt.Printf("\n📈 Running benchmark (%s)...\n", b.cfg.Duration)
 	b.stats.StartTime = time.Now()
+	b.txnCounter = 0 // reset counter
 
-	ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Duration)
 	var wg sync.WaitGroup
-	for i := 0; i < b.cfg.Concurrency; i++ {
-		wg.Add(1)
-		go b.worker(ctx, &wg, false)
+
+	if b.cfg.NumTransactions > 0 {
+		// Count-based mode
+		fmt.Printf("\n📈 Running benchmark (%d transactions)...\n", b.cfg.NumTransactions)
+
+		// Use a long-running context (no timeout)
+		ctx := context.Background()
+		for i := 0; i < b.cfg.Concurrency; i++ {
+			wg.Add(1)
+			go b.worker(ctx, &wg, false)
+		}
+		wg.Wait()
+	} else {
+		// Duration-based mode
+		fmt.Printf("\n📈 Running benchmark (%s)...\n", b.cfg.Duration)
+
+		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Duration)
+		for i := 0; i < b.cfg.Concurrency; i++ {
+			wg.Add(1)
+			go b.worker(ctx, &wg, false)
+		}
+		wg.Wait()
+		cancel()
 	}
-	wg.Wait()
-	cancel()
 
 	b.stats.EndTime = time.Now()
 
@@ -595,10 +637,11 @@ func (b *Benchmark) Run() error {
 func main() {
 	// Parse command line flags
 	readPct := flag.Float64("read-pct", 50, "Percentage of read-only (Balance) transactions (0-100)")
-	crossPct := flag.Float64("cross-pct", 50, "Percentage of cross-shard transactions (0-100)")
+	crossPct := flag.Float64("cross-pct", 50, "Percentage of cross-shard transactions out of WRITE transactions (0-100)")
 	skewness := flag.Float64("skew", 0, "Data access skewness (0=uniform, 1=highly skewed)")
 	concurrency := flag.Int("workers", 10, "Number of concurrent workers")
-	duration := flag.Duration("duration", 10*time.Second, "Benchmark duration")
+	duration := flag.Duration("duration", 10*time.Second, "Benchmark duration (ignored if -num-txns is set)")
+	numTxns := flag.Int("num-txns", 0, "Total number of transactions to run (0=use duration)")
 	warmup := flag.Duration("warmup", 5*time.Second, "Warmup duration before measurement")
 	minAmt := flag.Int64("min-amt", 1, "Minimum transfer amount")
 	maxAmt := flag.Int64("max-amt", 5, "Maximum transfer amount")
@@ -632,14 +675,15 @@ func main() {
 	}
 
 	cfg := Config{
-		ReadPct:        *readPct,
-		CrossPct:       *crossPct,
-		Skewness:       *skewness,
-		Concurrency:    *concurrency,
-		Duration:       *duration,
-		WarmupDuration: *warmup,
-		MinAmount:      *minAmt,
-		MaxAmount:      *maxAmt,
+		ReadPct:         *readPct,
+		CrossPct:        *crossPct,
+		Skewness:        *skewness,
+		NumTransactions: *numTxns,
+		Concurrency:     *concurrency,
+		Duration:        *duration,
+		WarmupDuration:  *warmup,
+		MinAmount:       *minAmt,
+		MaxAmount:       *maxAmt,
 	}
 
 	fmt.Println("╔════════════════════════════════════════════════════════════╗")

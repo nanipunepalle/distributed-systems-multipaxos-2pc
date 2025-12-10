@@ -25,6 +25,7 @@ type NodeConfig struct {
 	InitialLeader bool             `json:"initial_leader"`
 	Peers         []paxos.Peer     `json:"peers"`
 	AllNodes      []shard.NodeInfo `json:"all_nodes"`
+	TotalAccounts int              `json:"total_accounts"`
 }
 
 // computeShardRange calculates the account range for a shard based on total shards
@@ -75,13 +76,16 @@ func main() {
 	// ----------------------------------------------------
 	// Compute shard range dynamically
 	// ----------------------------------------------------
-	const totalAccounts = 9000 // Default total accounts
+	totalAccounts := cfg.TotalAccounts
+	if totalAccounts == 0 {
+		totalAccounts = 9000 // Default for backward compatibility
+	}
 	numShards := countShards(cfg.AllNodes)
 	if numShards == 0 {
 		numShards = 3 // Fallback default
 	}
 	shardStart, shardEnd := computeShardRange(cfg.ShardID, numShards, totalAccounts)
-	log.Printf("[BOOT] numShards=%d shardRange=[%d,%d]", numShards, shardStart, shardEnd)
+	log.Printf("[BOOT] numShards=%d totalAccounts=%d shardRange=[%d,%d]", numShards, totalAccounts, shardStart, shardEnd)
 
 	// ----------------------------------------------------
 	// Initialize transaction logger with node-specific file
