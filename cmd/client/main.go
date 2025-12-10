@@ -81,12 +81,7 @@ func main() {
 // }
 
 // shardForAccount returns shard id for a given account.
-// Primary mode: numeric IDs with fixed ranges, per project spec:
-//
-//	Shard 1: 1..3000
-//	Shard 2: 3001..6000
-//	Shard 3: 6001..9000
-//
+// Dynamic mode: calculates shard based on number of clusters in config.
 // Fallback: if account is non-numeric, use cfg.ShardMap (for small tests).
 func shardForAccount(cfg ClientConfig, acc string) int {
 	acc = strings.TrimSpace(acc)
@@ -94,28 +89,31 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 		return 0
 	}
 
+	// Determine number of shards from config
+	numShards := len(cfg.Clusters)
+	if numShards == 0 {
+		numShards = 3 // Default fallback
+	}
+	totalAccounts := 9000 // Default total accounts
+	accountsPerShard := totalAccounts / numShards
+
 	// --- Primary path: numeric id ---
 	if id, err := strconv.Atoi(acc); err == nil {
-		switch {
-		case id >= 1 && id <= 3000:
-			return 1
-		case id >= 3001 && id <= 6000:
-			return 2
-		case id >= 6001 && id <= 9000:
-			return 3
-		default:
-			// out of supported range → treat as unknown
+		if id < 1 || id > totalAccounts {
 			return 0
 		}
+		// Calculate shard dynamically
+		shard := ((id - 1) / accountsPerShard) + 1
+		if shard > numShards {
+			shard = numShards
+		}
+		return shard
 	}
 
 	// --- Fallback: old ShardMap behavior (for A,B,C... tests) ---
-
-	// exact match
 	if id, ok := cfg.ShardMap[acc]; ok {
 		return id
 	}
-	// prefix match (first letter), e.g. "A" → 1
 	if len(acc) > 0 {
 		if id, ok := cfg.ShardMap[acc[:1]]; ok {
 			return id

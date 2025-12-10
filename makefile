@@ -3,6 +3,12 @@ CONFIGDIR := configs
 
 PROTO_FILES := api/paxos.proto api/twopc.proto api/client.proto
 
+# Configurable cluster topology (default: 3 clusters x 3 nodes)
+CLUSTERS ?= 3
+NODES ?= 3
+ACCOUNTS ?= 9000
+PORT ?= 5001
+
 all: proto build
 
 proto:
@@ -18,8 +24,27 @@ build:
 	go build -o $(BINDIR)/benchmark ./cmd/benchmark
 	go build -o $(BINDIR)/reshard   ./cmd/reshard
 	go build -o $(BINDIR)/inspect   ./cmd/inspect
+	go build -o $(BINDIR)/genconfig ./cmd/genconfig
 
-run: build
+# Generate configs for the specified topology
+genconfig: build
+	$(BINDIR)/genconfig -clusters=$(CLUSTERS) -nodes=$(NODES) -accounts=$(ACCOUNTS) -port=$(PORT) -out=$(CONFIGDIR)
+
+# Run nodes based on generated configs (dynamic based on CLUSTERS * NODES)
+run-dynamic: build genconfig
+	mkdir -p logs
+	@echo "Starting $(CLUSTERS) clusters x $(NODES) nodes = $$(( $(CLUSTERS) * $(NODES) )) total nodes..."
+	@for i in $$(seq 1 $$(( $(CLUSTERS) * $(NODES) ))); do \
+		$(BINDIR)/node -config $(CONFIGDIR)/node$$i.json >logs/node$$i.log 2>&1 & \
+	done
+	@echo "Started $$(( $(CLUSTERS) * $(NODES) )) nodes. Logs in ./logs"
+
+# Auto-generate configs if they don't exist
+$(CONFIGDIR)/node1.json: build
+	@echo "Generating default configs (3 clusters x 3 nodes)..."
+	$(BINDIR)/genconfig -clusters=3 -nodes=3 -out=$(CONFIGDIR)
+
+run: build $(CONFIGDIR)/node1.json
 	mkdir -p logs
 	# kill any old nodes on those ports (optional; platform specific)
 	# pkill -f "bin/node" || true
@@ -40,10 +65,14 @@ stop:
 
 clean:
 	rm -rf $(BINDIR) logs data
+	rm -f $(CONFIGDIR)/*.json 2>/dev/null || true
 
 # Benchmark targets
 bench: build
 	$(BINDIR)/benchmark
+
+bench-dynamic: build
+	$(BINDIR)/benchmark -config=$(CONFIGDIR)/client.json -accounts=$(ACCOUNTS)
 
 bench-read-heavy: build
 	$(BINDIR)/benchmark -read-pct=80 -cross-pct=50 -skew=0
@@ -60,4 +89,4 @@ bench-intra-shard: build
 bench-skewed: build
 	$(BINDIR)/benchmark -read-pct=50 -cross-pct=50 -skew=0.9
 
-.PHONY: all proto build run stop clean bench bench-read-heavy bench-write-heavy bench-cross-shard bench-intra-shard bench-skewed
+.PHONY: all proto build run run-dynamic genconfig stop clean bench bench-dynamic bench-read-heavy bench-write-heavy bench-cross-shard bench-intra-shard bench-skewed

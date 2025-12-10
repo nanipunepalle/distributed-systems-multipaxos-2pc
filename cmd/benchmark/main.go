@@ -23,11 +23,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"math"
 	"math/rand"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -40,26 +42,105 @@ import (
 	api "github.com/nanipunepalle/2pc-nanipunepalle/api"
 )
 
-// Shard configuration matching the system
-var shardRanges = map[int][2]int{
-	1: {1, 3000},
-	2: {3001, 6000},
-	3: {6001, 9000},
+// NodeInfo matches the structure from client.json
+type NodeInfo struct {
+	NodeID        string `json:"node_id"`
+	ClusterID     string `json:"cluster_id"`
+	ShardID       uint32 `json:"shard_id"`
+	Addr          string `json:"addr"`
+	InitialLeader bool   `json:"initial_leader"`
 }
 
-// Bootstrap addresses for each shard
-var shardBootstrap = map[int]string{
-	1: "127.0.0.1:5001",
-	2: "127.0.0.1:5004",
-	3: "127.0.0.1:5007",
+// ClientConfig matches configs/client.json
+type ClientConfig struct {
+	Nodes []NodeInfo `json:"nodes"`
 }
 
-// All node addresses per shard (for failover)
-var shardNodes = map[int][]string{
-	1: {"127.0.0.1:5001", "127.0.0.1:5002", "127.0.0.1:5003"},
-	2: {"127.0.0.1:5004", "127.0.0.1:5005", "127.0.0.1:5006"},
-	3: {"127.0.0.1:5007", "127.0.0.1:5008", "127.0.0.1:5009"},
+// ClusterTopology holds dynamically loaded cluster info
+type ClusterTopology struct {
+	NumShards      int
+	TotalAccounts  int
+	ShardRanges    map[int][2]int   // shardID -> [start, end]
+	ShardBootstrap map[int]string   // shardID -> leader addr
+	ShardNodes     map[int][]string // shardID -> all node addrs
 }
+
+func loadTopology(configPath string, totalAccounts int) (*ClusterTopology, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+
+	var cfg ClientConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+
+	// Build topology from config
+	topo := &ClusterTopology{
+		TotalAccounts:  totalAccounts,
+		ShardRanges:    make(map[int][2]int),
+		ShardBootstrap: make(map[int]string),
+		ShardNodes:     make(map[int][]string),
+	}
+
+	// Find max shard ID to determine number of shards
+	maxShard := 0
+	for _, n := range cfg.Nodes {
+		shardID := int(n.ShardID)
+		if shardID > maxShard {
+			maxShard = shardID
+		}
+		topo.ShardNodes[shardID] = append(topo.ShardNodes[shardID], n.Addr)
+		if n.InitialLeader {
+			topo.ShardBootstrap[shardID] = n.Addr
+		}
+	}
+
+	topo.NumShards = maxShard
+
+	// Calculate shard ranges
+	accountsPerShard := totalAccounts / topo.NumShards
+	for shardID := 1; shardID <= topo.NumShards; shardID++ {
+		start := (shardID-1)*accountsPerShard + 1
+		end := shardID * accountsPerShard
+		if shardID == topo.NumShards {
+			end = totalAccounts
+		}
+		topo.ShardRanges[shardID] = [2]int{start, end}
+	}
+
+	return topo, nil
+}
+
+// Default topology (3 shards, for backward compatibility when no config file)
+var defaultTopology = &ClusterTopology{
+	NumShards:     3,
+	TotalAccounts: 9000,
+	ShardRanges: map[int][2]int{
+		1: {1, 3000},
+		2: {3001, 6000},
+		3: {6001, 9000},
+	},
+	ShardBootstrap: map[int]string{
+		1: "127.0.0.1:5001",
+		2: "127.0.0.1:5004",
+		3: "127.0.0.1:5007",
+	},
+	ShardNodes: map[int][]string{
+		1: {"127.0.0.1:5001", "127.0.0.1:5002", "127.0.0.1:5003"},
+		2: {"127.0.0.1:5004", "127.0.0.1:5005", "127.0.0.1:5006"},
+		3: {"127.0.0.1:5007", "127.0.0.1:5008", "127.0.0.1:5009"},
+	},
+}
+
+// Global topology (set from config or defaults)
+var topology = defaultTopology
+
+// Legacy variable names for compatibility
+var shardRanges map[int][2]int
+var shardBootstrap map[int]string
+var shardNodes map[int][]string
 
 // Config holds benchmark configuration
 type Config struct {
@@ -336,8 +417,14 @@ func (b *Benchmark) generateTransaction(rng *rand.Rand) (isRead, isCrossShard bo
 	// Decide intra vs cross shard
 	isCrossShard = rng.Float64()*100 < b.cfg.CrossPct
 
+	// Get number of shards dynamically
+	numShards := len(shardRanges)
+	if numShards == 0 {
+		numShards = 3
+	}
+
 	// Pick sender shard and account (with skewness)
-	senderShard := rng.Intn(3) + 1
+	senderShard := rng.Intn(numShards) + 1
 	sender = b.generators[senderShard].Next()
 
 	if isRead {
@@ -350,7 +437,7 @@ func (b *Benchmark) generateTransaction(rng *rand.Rand) (isRead, isCrossShard bo
 		// Pick a different shard
 		receiverShard := senderShard
 		for receiverShard == senderShard {
-			receiverShard = rng.Intn(3) + 1
+			receiverShard = rng.Intn(numShards) + 1
 		}
 		receiver = b.generators[receiverShard].Next()
 	} else {
@@ -515,8 +602,23 @@ func main() {
 	warmup := flag.Duration("warmup", 5*time.Second, "Warmup duration before measurement")
 	minAmt := flag.Int64("min-amt", 1, "Minimum transfer amount")
 	maxAmt := flag.Int64("max-amt", 5, "Maximum transfer amount")
+	configPath := flag.String("config", "configs/client.json", "Path to client config file")
+	totalAccounts := flag.Int("accounts", 9000, "Total number of accounts")
 
 	flag.Parse()
+
+	// Load cluster topology from config
+	topo, err := loadTopology(*configPath, *totalAccounts)
+	if err != nil {
+		log.Printf("Warning: could not load config from %s: %v, using defaults", *configPath, err)
+		topo = defaultTopology
+	}
+
+	// Set global topology and legacy variables
+	topology = topo
+	shardRanges = topo.ShardRanges
+	shardBootstrap = topo.ShardBootstrap
+	shardNodes = topo.ShardNodes
 
 	// Validate parameters
 	if *readPct < 0 || *readPct > 100 {
@@ -543,6 +645,10 @@ func main() {
 	fmt.Println("╔════════════════════════════════════════════════════════════╗")
 	fmt.Println("║       SmallBank Benchmark for 2PC Banking System           ║")
 	fmt.Println("╚════════════════════════════════════════════════════════════╝")
+	fmt.Printf("   Topology: %d shards, %d accounts\n", topo.NumShards, topo.TotalAccounts)
+	for sid, rng := range topo.ShardRanges {
+		fmt.Printf("   Shard %d: accounts %d-%d, leader: %s\n", sid, rng[0], rng[1], topo.ShardBootstrap[sid])
+	}
 
 	bench := NewBenchmark(cfg)
 

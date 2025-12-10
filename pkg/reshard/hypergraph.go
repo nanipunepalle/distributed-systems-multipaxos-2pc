@@ -13,6 +13,7 @@ package reshard
 
 import (
 	"sort"
+	"strconv"
 )
 
 // Hypergraph represents the transaction hypergraph.
@@ -92,26 +93,35 @@ func parseEdgeKey(key string) (string, string) {
 	return key, ""
 }
 
+// Configurable shard settings for reshard (mirrors shard package)
+var (
+	reshardNumShards        = 3
+	reshardTotalAccounts    = 9000
+	reshardAccountsPerShard int
+)
+
+func init() {
+	reshardAccountsPerShard = reshardTotalAccounts / reshardNumShards
+}
+
+// SetReshardConfig sets the shard configuration for resharding
+func SetReshardConfig(numShards, totalAccounts int) {
+	reshardNumShards = numShards
+	reshardTotalAccounts = totalAccounts
+	reshardAccountsPerShard = totalAccounts / numShards
+}
+
 // currentShardForAccount returns the current shard (1-indexed) for an account.
 func currentShardForAccount(acc string) int {
-	// Parse account ID and determine shard based on range
-	id := 0
-	for _, c := range acc {
-		if c >= '0' && c <= '9' {
-			id = id*10 + int(c-'0')
-		}
+	id, err := strconv.Atoi(acc)
+	if err != nil || id < 1 || id > reshardTotalAccounts {
+		return 1 // default to shard 1
 	}
-
-	switch {
-	case id >= 1 && id <= 3000:
-		return 1
-	case id >= 3001 && id <= 6000:
-		return 2
-	case id >= 6001 && id <= 9000:
-		return 3
-	default:
-		return 1
+	shard := ((id - 1) / reshardAccountsPerShard) + 1
+	if shard > reshardNumShards {
+		shard = reshardNumShards
 	}
+	return shard
 }
 
 // CutSize calculates the number of hyperedges crossing partition boundaries.

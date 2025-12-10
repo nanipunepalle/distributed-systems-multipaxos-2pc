@@ -6,6 +6,48 @@ import (
 	"strconv"
 )
 
+// Default configuration (can be overridden via SetShardConfig)
+var (
+	numShards        = 3
+	totalAccounts    = 9000
+	accountsPerShard int
+)
+
+func init() {
+	accountsPerShard = totalAccounts / numShards
+}
+
+// SetShardConfig sets the global shard configuration
+func SetShardConfig(shards, accounts int) {
+	numShards = shards
+	totalAccounts = accounts
+	accountsPerShard = totalAccounts / numShards
+}
+
+// NumShards returns the current number of shards
+func NumShards() int {
+	return numShards
+}
+
+// TotalAccounts returns the total number of accounts
+func TotalAccounts() int {
+	return totalAccounts
+}
+
+// ShardRange returns the account range for a given shard (1-indexed)
+func ShardRange(shardID int) (start, end int) {
+	if shardID < 1 || shardID > numShards {
+		return 0, 0
+	}
+	start = (shardID-1)*accountsPerShard + 1
+	end = shardID * accountsPerShard
+	if shardID == numShards {
+		// Last shard gets any remaining accounts
+		end = totalAccounts
+	}
+	return start, end
+}
+
 // // -----------------------------
 // // Shard mapping
 // // -----------------------------
@@ -45,19 +87,28 @@ func (m *Mapping) LeaderAddr(shardID uint32) (string, bool) {
 // Used by coordinator; you can also inline this logic.
 func (m *Mapping) ShardForAccount(acc string) uint32 {
 	id, err := strconv.Atoi(acc)
-	if err != nil {
+	if err != nil || id < 1 || id > totalAccounts {
 		return 0
 	}
-	switch {
-	case id >= 1 && id <= 3000:
-		return 1
-	case id >= 3001 && id <= 6000:
-		return 2
-	case id >= 6001 && id <= 9000:
-		return 3
-	default:
+	// Dynamic shard calculation based on account ID
+	shard := ((id - 1) / accountsPerShard) + 1
+	if shard > numShards {
+		shard = numShards
+	}
+	return uint32(shard)
+}
+
+// ShardForAccountStatic is a standalone version not tied to Mapping
+func ShardForAccountStatic(acc string) uint32 {
+	id, err := strconv.Atoi(acc)
+	if err != nil || id < 1 || id > totalAccounts {
 		return 0
 	}
+	shard := ((id - 1) / accountsPerShard) + 1
+	if shard > numShards {
+		shard = numShards
+	}
+	return uint32(shard)
 }
 
 // // -----------------------------

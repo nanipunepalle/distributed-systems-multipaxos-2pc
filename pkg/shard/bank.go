@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strconv"
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/paxos"
@@ -41,22 +40,9 @@ func NewBankService(cfg BankConfig) *BankService {
 	}
 }
 
-// shard ranges from project: 1..3000, 3001..6000, 6001..9000
+// shardForAccountID uses dynamic shard calculation
 func shardForAccountID(acc string) uint32 {
-	id, err := strconv.Atoi(acc)
-	if err != nil {
-		return 0
-	}
-	switch {
-	case id >= 1 && id <= 3000:
-		return 1
-	case id >= 3001 && id <= 6000:
-		return 2
-	case id >= 6001 && id <= 9000:
-		return 3
-	default:
-		return 0
-	}
+	return ShardForAccountStatic(acc)
 }
 
 // --------------------------------------

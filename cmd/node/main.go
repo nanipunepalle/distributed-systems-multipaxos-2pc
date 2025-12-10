@@ -27,6 +27,26 @@ type NodeConfig struct {
 	AllNodes      []shard.NodeInfo `json:"all_nodes"`
 }
 
+// computeShardRange calculates the account range for a shard based on total shards
+func computeShardRange(shardID uint32, numShards int, totalAccounts int) (start, end int) {
+	accountsPerShard := totalAccounts / numShards
+	start = int((shardID-1))*accountsPerShard + 1
+	end = int(shardID) * accountsPerShard
+	if int(shardID) == numShards {
+		end = totalAccounts
+	}
+	return start, end
+}
+
+// countShards counts unique shards from all_nodes
+func countShards(nodes []shard.NodeInfo) int {
+	shards := make(map[uint32]bool)
+	for _, n := range nodes {
+		shards[n.ShardID] = true
+	}
+	return len(shards)
+}
+
 func main() {
 	configPath := flag.String("config", "configs/node1.json", "path to node config")
 	flag.Parse()
@@ -53,6 +73,17 @@ func main() {
 		cfg.NodeID, cfg.ClusterID, cfg.ShardID, cfg.Addr)
 
 	// ----------------------------------------------------
+	// Compute shard range dynamically
+	// ----------------------------------------------------
+	const totalAccounts = 9000 // Default total accounts
+	numShards := countShards(cfg.AllNodes)
+	if numShards == 0 {
+		numShards = 3 // Fallback default
+	}
+	shardStart, shardEnd := computeShardRange(cfg.ShardID, numShards, totalAccounts)
+	log.Printf("[BOOT] numShards=%d shardRange=[%d,%d]", numShards, shardStart, shardEnd)
+
+	// ----------------------------------------------------
 	// Initialize transaction logger with node-specific file
 	// ----------------------------------------------------
 	reshard.InitGlobalLogger(cfg.NodeID)
@@ -63,16 +94,22 @@ func main() {
 	shardMap := shard.NewMappingFromConfig(cfg.AllNodes)
 	log.Printf("[BOOT] shard mapping: %s", shardMap.DebugString())
 
+	// Configure global shard settings
+	shard.SetShardConfig(numShards, totalAccounts)
+
 	// ----------------------------------------------------
 	// Create Paxos replica
 	// ----------------------------------------------------
 	replica, err := paxos.NewReplica(paxos.Config{
-		NodeID:   cfg.NodeID,
-		Addr:     cfg.Addr,
-		Peers:    cfg.Peers,
-		ShardID:  cfg.ShardID,
-		IsLeader: cfg.InitialLeader,
-		ShardMap: shardMap,
+		NodeID:     cfg.NodeID,
+		Addr:       cfg.Addr,
+		Peers:      cfg.Peers,
+		ShardID:    cfg.ShardID,
+		IsLeader:   cfg.InitialLeader,
+		ShardMap:   shardMap,
+		NumShards:  numShards,
+		ShardStart: shardStart,
+		ShardEnd:   shardEnd,
 	})
 
 	if err != nil {

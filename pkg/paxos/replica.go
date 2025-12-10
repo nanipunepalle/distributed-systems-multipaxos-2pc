@@ -44,7 +44,10 @@ type Replica struct {
 	addr  string
 	peers []string
 
-	shardID uint32
+	shardID    uint32
+	numShards  int // total number of shards
+	shardStart int // first account ID in this shard
+	shardEnd   int // last account ID in this shard
 
 	mu sync.Mutex
 
@@ -234,12 +237,28 @@ func NewReplica(cfg Config) (*Replica, error) {
 
 	r := newReplicaCore(cfg.NodeID, cfg.Addr, peerAddrs, dataDir, gate)
 
+	// Store shard configuration
+	r.shardID = cfg.ShardID
+	r.numShards = cfg.NumShards
+	r.shardStart = cfg.ShardStart
+	r.shardEnd = cfg.ShardEnd
+
 	// Initialize accounts in bbolt for this shard
 	if r.accStore != nil {
-		start, end := shardRange(cfg.ShardID)
+		// Use config values if provided, fallback to legacy shardRange
+		start, end := cfg.ShardStart, cfg.ShardEnd
+		if start == 0 && end == 0 {
+			start, end = shardRange(cfg.ShardID)
+		}
 		if start > 0 && end > 0 {
-			// Only init if store is empty (first boot)
-			if r.accStore.Count() == 0 {
+			expectedCount := end - start + 1
+			currentCount := r.accStore.Count()
+			// Re-initialize if store is empty OR if shard size changed (config change)
+			if currentCount == 0 || currentCount != expectedCount {
+				if currentCount != 0 {
+					lg("BOOT", cfg.NodeID, "evt", "shard_config_changed",
+						"old_count", currentCount, "new_count", expectedCount)
+				}
 				const initBal int64 = 10
 				if err := r.accStore.InitShard(start, end, initBal); err != nil {
 					lg("BOOT", cfg.NodeID, "evt", "init_shard_error", "err", err)
@@ -251,9 +270,6 @@ func NewReplica(cfg Config) (*Replica, error) {
 			}
 		}
 	}
-
-	// Optionally remember shardID in Replica if you want:
-	r.shardID = cfg.ShardID
 
 	if cfg.IsLeader {
 		r.mu.Lock()
@@ -758,20 +774,34 @@ func (r *Replica) ShardID() uint32 {
 }
 
 // shardRange returns (start, end) account ID range for a shard.
-// Shard 1: 1..3000
-// Shard 2: 3001..6000
-// Shard 3: 6001..9000
+// This is a legacy fallback for backward compatibility.
+// For dynamic configuration, use Config.ShardStart/ShardEnd directly.
+// Default: 3 shards with 3000 accounts each (9000 total)
 func shardRange(shardID uint32) (int, int) {
-	switch shardID {
-	case 1:
-		return 1, 3000
-	case 2:
-		return 3001, 6000
-	case 3:
-		return 6001, 9000
-	default:
+	const (
+		defaultNumShards     = 3
+		defaultTotalAccounts = 9000
+	)
+	accountsPerShard := defaultTotalAccounts / defaultNumShards
+
+	if shardID < 1 || shardID > defaultNumShards {
 		return 0, 0
 	}
+
+	start := int((shardID-1)*uint32(accountsPerShard)) + 1
+	end := int(shardID) * accountsPerShard
+	if shardID == defaultNumShards {
+		end = defaultTotalAccounts
+	}
+	return start, end
+}
+
+// ShardRangeForReplica returns the shard range for this replica
+func (r *Replica) ShardRangeForReplica() (int, int) {
+	if r.shardStart > 0 && r.shardEnd > 0 {
+		return r.shardStart, r.shardEnd
+	}
+	return shardRange(r.shardID)
 }
 
 // -------------- Account Store Helper Methods --------------
@@ -906,17 +936,18 @@ func (r *Replica) ResetNode(ctx context.Context, req *api.ResetNodeReq) (*api.Re
 
 	lg("RESET", r.id, "evt", "reset_node_start", "shard", shardID)
 
-	// 1) Determine account range based on shard ID
+	// 1) Determine account range based on shard ID using dynamic configuration
 	var start, end int
-	switch shardID {
-	case 1:
-		start, end = 1, 3000
-	case 2:
-		start, end = 3001, 6000
-	case 3:
-		start, end = 6001, 9000
-	default:
-		return &api.ResetNodeResp{Ok: false, Err: "invalid shard_id"}, nil
+	if r.shardStart > 0 && r.shardEnd > 0 && shardID == r.shardID {
+		// Use replica's configured shard range
+		start, end = r.shardStart, r.shardEnd
+	} else {
+		// Fallback to legacy calculation for backward compatibility
+		start, end = shardRange(shardID)
+	}
+
+	if start == 0 || end == 0 {
+		return &api.ResetNodeResp{Ok: false, Err: fmt.Sprintf("invalid shard_id %d", shardID)}, nil
 	}
 
 	// 2) Reset account store with fresh balances
