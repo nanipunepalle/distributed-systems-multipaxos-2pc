@@ -1,4 +1,3 @@
-// pkg/paxos/handlers.go
 package paxos
 
 import (
@@ -11,8 +10,6 @@ import (
 
 	api "github.com/nanipunepalle/2pc-nanipunepalle/api"
 )
-
-// --------- Phase 1: Prepare/Promise ---------
 
 func (r *Replica) Prepare(ctx context.Context, req *api.PromiseReq) (*api.PromiseResp, error) {
 	b := req.GetB()
@@ -65,8 +62,6 @@ func (r *Replica) Prepare(ctx context.Context, req *api.PromiseReq) (*api.Promis
 	return resp, nil
 }
 
-// --------- Phase 2: Accept/Accepted ---------
-
 func (r *Replica) Accept(ctx context.Context, req *api.AcceptReq) (*api.AcceptedResp, error) {
 	b := req.GetB()
 	s := req.GetS()
@@ -105,8 +100,6 @@ func (r *Replica) Accept(ctx context.Context, req *api.AcceptReq) (*api.Accepted
 	return &api.AcceptedResp{Ok: true, B: r.promised}, nil
 }
 
-// --------- Learn/Commit ---------
-
 func (r *Replica) Commit(ctx context.Context, req *api.CommitReq) (*emptypb.Empty, error) {
 	b := req.GetB()
 	s := req.GetS()
@@ -115,8 +108,6 @@ func (r *Replica) Commit(ctx context.Context, req *api.CommitReq) (*emptypb.Empt
 	r.mu.Unlock()
 	lg("COMMIT", r.id, "evt", "recv", "b", fmtBallot(b), "s", s)
 
-	// Try to unmarshal as ClientReq for logging purposes only.
-	// Don't return early on error - the value might be a 2PC entry with "2PC:" prefix.
 	cr, _ := unmarshalVal(req.GetVal())
 
 	if la := req.GetLeaderAddr(); la != "" {
@@ -140,7 +131,6 @@ func (r *Replica) Commit(ctx context.Context, req *api.CommitReq) (*emptypb.Empt
 	r.advanceApplyLocked()
 	r.mu.Unlock()
 
-	// Log based on entry type
 	if cr != nil {
 		lg("COMMIT", r.id, "evt", "applied",
 			"tau", cr.GetTau(),
@@ -155,8 +145,6 @@ func (r *Replica) Commit(ctx context.Context, req *api.CommitReq) (*emptypb.Empt
 	}
 	return &emptypb.Empty{}, nil
 }
-
-// --------- ClientRequest ---------
 
 func (r *Replica) ClientRequest(ctx context.Context, cr *api.ClientReq) (*api.ClientResp, error) {
 	lg("CLIENT", r.id, "evt", "recv",
@@ -240,14 +228,9 @@ func (r *Replica) ClientRequest(ctx context.Context, cr *api.ClientReq) (*api.Cl
 	if isLeader {
 		lg("PROP", r.id, "evt", "fast_accept_start", "tau", cr.GetTau())
 
-		// === INTRA-SHARD LOCKING ===
-		// Per protocol: "For each intra-shard transaction (s, r, amt), the leader
-		// needs to ensure that there are no locks on data items s and r.
-		// If data item s or r is already locked, the leader simply skips the transaction."
 		intraTxID := fmt.Sprintf("intra:%d", tau)
 
 		r.mu.Lock()
-		// Check if sender or receiver is locked by another transaction
 		for lockID, ent := range r.locks2PC {
 			if lockID == intraTxID {
 				continue // our own lock from a retry
@@ -260,7 +243,6 @@ func (r *Replica) ClientRequest(ctx context.Context, cr *api.ClientReq) (*api.Cl
 			}
 		}
 
-		// Acquire locks on both sender and receiver
 		r.locks2PC[intraTxID] = &lockEntry{
 			sender:   from,
 			receiver: to,
@@ -291,7 +273,6 @@ func (r *Replica) ClientRequest(ctx context.Context, cr *api.ClientReq) (*api.Cl
 			}
 		}
 
-		// Fast path failed, release lock before falling through to Propose
 		r.mu.Lock()
 		delete(r.locks2PC, intraTxID)
 		r.mu.Unlock()
@@ -369,7 +350,6 @@ func (r *Replica) Checkpoint(ctx context.Context, m *api.CheckpointMsg) (*api.Ch
 func (r *Replica) FetchCheckpoint(ctx context.Context, _ *emptypb.Empty) (*api.CheckpointMsg, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// Get all accounts from bbolt
 	st := r.accStore.GetAll()
 	return &api.CheckpointMsg{N: r.lastCkptN, State: st}, nil
 }

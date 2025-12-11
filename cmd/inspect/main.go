@@ -22,8 +22,8 @@ import (
 // ---------------------------------------------
 
 type ClientConfig struct {
-	Clusters      map[int][]string `json:"clusters"`       // shardID → node addresses
-	TotalAccounts int              `json:"total_accounts"` // total number of accounts
+	Clusters      map[int][]string `json:"clusters"`
+	TotalAccounts int              `json:"total_accounts"`
 }
 
 // Dynamic shard mapping based on config
@@ -50,10 +50,6 @@ func shardForID(cfg ClientConfig, id int) int {
 func dial(addr string) (*grpc.ClientConn, error) {
 	return grpc.Dial(addr, grpc.WithInsecure())
 }
-
-// ---------------------------------------------
-// PrintBalance(id)
-// ---------------------------------------------
 
 func runPrintBalance(cfg ClientConfig, id int) {
 	shard := shardForID(cfg, id)
@@ -220,7 +216,7 @@ func runPrintReshard(cfg ClientConfig, txlogPath string, dryRun bool) {
 	// Compute the reshard plan using FM algorithm
 	numShards := len(cfg.Clusters)
 	if numShards == 0 {
-		numShards = 3 // fallback
+		numShards = 3
 	}
 	partCfg := reshard.DefaultPartitionConfig()
 	result := reshard.Partition(records, numShards, partCfg)

@@ -13,18 +13,18 @@ import (
 
 // TxRecord represents a single transaction for resharding analysis.
 type TxRecord struct {
-	Sender    string    `json:"sender"`
-	Receiver  string    `json:"receiver"`
-	Timestamp time.Time `json:"timestamp"`
-	CrossShard bool     `json:"cross_shard"`
+	Sender     string    `json:"sender"`
+	Receiver   string    `json:"receiver"`
+	Timestamp  time.Time `json:"timestamp"`
+	CrossShard bool      `json:"cross_shard"`
 }
 
 // TxLogger logs transactions for later hypergraph analysis.
 type TxLogger struct {
 	mu       sync.Mutex
 	records  []TxRecord
-	maxSize  int    // Maximum number of records to keep (last N)
-	filePath string // Optional: persist to file
+	maxSize  int
+	filePath string
 }
 
 // NewTxLogger creates a new transaction logger.
@@ -189,7 +189,6 @@ func LogTransaction(sender, receiver string, crossShard bool) {
 }
 
 // LoadAllTxLogs loads and merges transaction logs from all node-specific files.
-// It looks for files matching data/txlog-*.json and data/txlog.json
 func LoadAllTxLogs(dataDir string) ([]TxRecord, error) {
 	var allRecords []TxRecord
 
@@ -199,7 +198,7 @@ func LoadAllTxLogs(dataDir string) ([]TxRecord, error) {
 		allRecords = append(allRecords, records...)
 	}
 
-	// Load all node-specific logs (txlog-n1.json, txlog-n2.json, etc.)
+	// Load all node-specific logs
 	pattern := filepath.Join(dataDir, "txlog-*.json")
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
@@ -232,7 +231,6 @@ func loadTxLogFile(path string) ([]TxRecord, error) {
 	return records, nil
 }
 
-// deduplicateRecords removes duplicate records based on sender+receiver+timestamp
 func deduplicateRecords(records []TxRecord) []TxRecord {
 	seen := make(map[string]bool)
 	var result []TxRecord

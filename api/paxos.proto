@@ -21,7 +21,6 @@ message ClientReq {
   string client_id = 1;
   int64  tau       = 2;
   Tx     tx        = 3;
-  // optional: the shard/cluster this client thinks the tx belongs to
   uint32 shard_id  = 4;
 }
 

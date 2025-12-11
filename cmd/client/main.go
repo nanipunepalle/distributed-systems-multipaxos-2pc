@@ -16,11 +16,11 @@ import (
 )
 
 type ClientConfig struct {
-	Bootstrap     []string            `json:"bootstrap"` // e.g. [leader shard1, leader shard2, leader shard3]
-	ShardMap      map[string]int      `json:"shard_map"` // account→shard (or prefix→shard)
+	Bootstrap     []string            `json:"bootstrap"`
+	ShardMap      map[string]int      `json:"shard_map"`
 	Nodes         map[string]string   `json:"nodes"`
-	Clusters      map[string][]string `json:"clusters"`       // shardID ("1") -> [addr1, addr2, addr3]
-	TotalAccounts int                 `json:"total_accounts"` // total number of accounts
+	Clusters      map[string][]string `json:"clusters"`
+	TotalAccounts int                 `json:"total_accounts"`
 }
 
 func main() {
@@ -81,9 +81,6 @@ func main() {
 // 	return 0
 // }
 
-// shardForAccount returns shard id for a given account.
-// Dynamic mode: calculates shard based on number of clusters in config.
-// Fallback: if account is non-numeric, use cfg.ShardMap (for small tests).
 func shardForAccount(cfg ClientConfig, acc string) int {
 	acc = strings.TrimSpace(acc)
 	if acc == "" {
@@ -249,8 +246,6 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 		Receiver: r,
 		Amount:   amt,
 	}
-
-	// For now, route based on sender's shard (coordinator shard)
 	addrs := bootstrapForAccount(cfg, s)
 	log.Printf("[XFER] tx=(%s -> %s amt=%d) tau=%d senderShard=%d targets=%v",
 		s, r, amt, tau, shardForAccount(cfg, s), addrs)

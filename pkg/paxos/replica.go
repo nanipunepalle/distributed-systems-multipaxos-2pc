@@ -1,4 +1,3 @@
-// pkg/paxos/replica.go
 package paxos
 
 import (
@@ -88,8 +87,6 @@ type Replica struct {
 	ckptPeriod uint64
 }
 
-// -------------- 2PC support types --------------
-
 type TwoPCPhase int32
 
 const (
@@ -130,14 +127,13 @@ type WALEntry struct {
 const twoPCMagicPrefix = "2PC:"
 
 // TwoPCLogEntry is what gets serialized into the Paxos log for 2PC operations.
-// Per protocol: PREPARE and COMMIT use the same sequence number 's', distinguished by Phase (P/C marker).
 type TwoPCLogEntry struct {
 	TxID       string     `json:"tx_id"`
 	Sender     string     `json:"sender"`
 	Receiver   string     `json:"receiver"`
 	Amount     int64      `json:"amount"`
 	Phase      TwoPCPhase `json:"phase"`
-	PrepareSeq uint64     `json:"prepare_seq"` // Sequence number 's' from PREPARE phase (same for COMMIT)
+	PrepareSeq uint64     `json:"prepare_seq"`
 }
 
 // marshal2PCEntry serializes a 2PC log entry with a magic prefix.
@@ -446,7 +442,6 @@ func (r *Replica) advanceApplyLocked() {
 
 		if !slot.Executed {
 			if len(slot.Val) > 0 {
-				// Check if this is a 2PC log entry or a regular ClientReq.
 				if is2PCEntry(slot.Val) {
 					r.apply2PCEntryLocked(slot.Val, s)
 				} else if cr, err := unmarshalVal(slot.Val); err == nil {
@@ -459,8 +454,6 @@ func (r *Replica) advanceApplyLocked() {
 	}
 }
 
-// apply2PCEntryLocked executes a 2PC log entry (prepare/commit/abort).
-// This is called on ALL replicas when the log entry is committed.
 func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
 	entry := unmarshal2PCEntry(val)
 	if entry == nil {
@@ -481,25 +474,18 @@ func (r *Replica) apply2PCEntryLocked(val []byte, s uint64) {
 
 	switch entry.Phase {
 	case TwoPCPhasePrepare:
-		// Apply prepare: check locks and balance, then install lock.
-		// Pass PrepareSeq to store in lock entry (for later COMMIT to reference same seq).
 		if err := r.run2PCPrepareLocked(tx, entry.PrepareSeq); err != nil {
 			lg("2PC", r.id, "evt", "prepare_apply_fail", "txID", entry.TxID, "err", err)
 		}
 
 	case TwoPCPhaseCommit, TwoPCPhaseAbort:
-		// Apply commit/abort: update balances (commit) or just release lock (abort).
 		if err := r.run2PCDecideLocked(tx); err != nil {
 			lg("2PC", r.id, "evt", "decide_apply_fail", "txID", entry.TxID, "err", err)
 		}
 	}
 }
 
-// run2PCPrepareLocked is the internal prepare logic (called with lock held).
-// Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
-// prepareSeq is the sequence number 's' used for this PREPARE (stored for COMMIT to reference).
 func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
-	// Determine which account(s) this replica owns (via bbolt).
 	senderBal, hasSender := r.accStore.Get(tx.Sender)
 	recvBal, hasReceiver := r.accStore.Get(tx.Receiver)
 
@@ -507,7 +493,6 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
 		return fmt.Errorf("this replica owns neither sender nor receiver")
 	}
 
-	// Check for conflicting locks on the account(s) we own.
 	for _, ent := range r.locks2PC {
 		if hasSender {
 			if ent.sender == tx.Sender || ent.receiver == tx.Sender {
@@ -521,14 +506,12 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
 		}
 	}
 
-	// If we own the sender (coordinator role), check balance.
 	if hasSender {
 		if senderBal < tx.Amount {
 			return fmt.Errorf("insufficient funds: have %d, need %d", senderBal, tx.Amount)
 		}
 	}
 
-	// Write WAL entry BEFORE executing (for rollback on abort).
 	r.wal[tx.TxID] = &WALEntry{
 		TxID:         tx.TxID,
 		Sender:       tx.Sender,
@@ -540,8 +523,6 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
 		HasReceiver:  hasReceiver,
 	}
 
-	// Install lock for the account(s) we own.
-	// Store prepareSeq so COMMIT can reference the same sequence number.
 	r.locks2PC[tx.TxID] = &lockEntry{
 		sender:     tx.Sender,
 		receiver:   tx.Receiver,
@@ -549,7 +530,6 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
 		prepareSeq: prepareSeq,
 	}
 
-	// EXECUTE the transaction (per protocol: execute during PREPARE).
 	if hasSender {
 		_ = r.accStore.Set(tx.Sender, senderBal-tx.Amount)
 	}
@@ -563,15 +543,9 @@ func (r *Replica) run2PCPrepareLocked(tx *TwoPCTx, prepareSeq uint64) error {
 	return nil
 }
 
-// run2PCDecideLocked is the internal commit/abort logic (called with lock held).
-// Per protocol: Transaction was already executed during PREPARE.
-// - COMMIT: Just release lock, clear WAL, mark accounts as modified
-// - ABORT: Use WAL to rollback executed changes, then release lock
 func (r *Replica) run2PCDecideLocked(tx *TwoPCTx) error {
 	ent, ok := r.locks2PC[tx.TxID]
 	if !ok {
-		// Already applied or unknown tx; treat as no-op.
-		// Also clean up WAL if it exists (for idempotency).
 		delete(r.wal, tx.TxID)
 		return nil
 	}
@@ -594,7 +568,6 @@ func (r *Replica) run2PCDecideLocked(tx *TwoPCTx) error {
 			"sender", ent.sender, "receiver", ent.receiver, "amount", ent.amount)
 
 	case TwoPCPhaseAbort:
-		// Use WAL to ROLLBACK the executed changes from PREPARE phase.
 		if hasWAL {
 			if walEntry.HasSender {
 				_ = r.accStore.Set(walEntry.Sender, walEntry.OldSenderBal)
@@ -610,7 +583,6 @@ func (r *Replica) run2PCDecideLocked(tx *TwoPCTx) error {
 		lg("2PC", r.id, "evt", "abort_applied", "txID", tx.TxID)
 	}
 
-	// Clean up lock and WAL entry
 	delete(r.locks2PC, tx.TxID)
 	delete(r.wal, tx.TxID)
 	return nil
@@ -654,10 +626,7 @@ func (r *Replica) SetSilence(ctx context.Context, req *api.SilenceReq) (*emptypb
 	r.gate.SetSilenced(req.GetEnable())
 	if r.silenced {
 		r.leaderAddr = ""
-		// Per protocol: "you must stop the failed node's timer; otherwise,
-		// it will continue running, leading to an increased ballot number"
 		r.stopElectionTimerLocked()
-		// Clear pending requests so timer won't restart
 		r.pendingReqs = make(map[int64]struct{})
 	}
 	r.mu.Unlock()
@@ -804,9 +773,6 @@ func (r *Replica) ShardRangeForReplica() (int, int) {
 	return shardRange(r.shardID)
 }
 
-// -------------- Account Store Helper Methods --------------
-
-// getAccount retrieves account balance from bbolt store.
 func (r *Replica) getAccount(accountID string) (int64, bool) {
 	if r.accStore == nil {
 		return 0, false
@@ -814,7 +780,6 @@ func (r *Replica) getAccount(accountID string) (int64, bool) {
 	return r.accStore.Get(accountID)
 }
 
-// setAccount stores account balance in bbolt store.
 func (r *Replica) setAccount(accountID string, balance int64) {
 	if r.accStore == nil {
 		return
@@ -824,13 +789,11 @@ func (r *Replica) setAccount(accountID string, balance int64) {
 	}
 }
 
-// hasAccount checks if an account exists in the store.
 func (r *Replica) hasAccount(accountID string) bool {
 	_, exists := r.getAccount(accountID)
 	return exists
 }
 
-// updateAccount atomically updates an account balance.
 func (r *Replica) updateAccount(accountID string, delta int64) {
 	if r.accStore == nil {
 		return
@@ -905,17 +868,14 @@ func (r *Replica) MoveAccountIn(ctx context.Context, req *api.MoveAccountInReq) 
 		return &api.MoveAccountInResp{Ok: false, Err: "empty account"}, nil
 	}
 
-	// Check if account already exists
 	if _, exists := r.accStore.Get(account); exists {
 		return &api.MoveAccountInResp{Ok: false, Err: "account already exists"}, nil
 	}
 
-	// Create the account with the given balance
 	if err := r.accStore.Set(account, balance); err != nil {
 		return &api.MoveAccountInResp{Ok: false, Err: err.Error()}, nil
 	}
 
-	// Mark as modified
 	r.modifiedAccounts[account] = true
 
 	lg("RESHARD", r.id, "evt", "move_account_in", "account", account, "balance", balance)
@@ -936,13 +896,10 @@ func (r *Replica) ResetNode(ctx context.Context, req *api.ResetNodeReq) (*api.Re
 
 	lg("RESET", r.id, "evt", "reset_node_start", "shard", shardID)
 
-	// 1) Determine account range based on shard ID using dynamic configuration
 	var start, end int
 	if r.shardStart > 0 && r.shardEnd > 0 && shardID == r.shardID {
-		// Use replica's configured shard range
 		start, end = r.shardStart, r.shardEnd
 	} else {
-		// Fallback to legacy calculation for backward compatibility
 		start, end = shardRange(shardID)
 	}
 
@@ -950,7 +907,6 @@ func (r *Replica) ResetNode(ctx context.Context, req *api.ResetNodeReq) (*api.Re
 		return &api.ResetNodeResp{Ok: false, Err: fmt.Sprintf("invalid shard_id %d", shardID)}, nil
 	}
 
-	// 2) Reset account store with fresh balances
 	const initBal int64 = 10
 	if r.accStore != nil {
 		if err := r.accStore.InitShard(start, end, initBal); err != nil {
@@ -958,16 +914,10 @@ func (r *Replica) ResetNode(ctx context.Context, req *api.ResetNodeReq) (*api.Re
 		}
 	}
 
-	// 3) Clear WAL
 	r.wal = make(map[string]*WALEntry)
-
-	// 4) Clear 2PC locks
 	r.locks2PC = make(map[string]*lockEntry)
-
-	// 5) Clear modified accounts tracking
 	r.modifiedAccounts = make(map[string]bool)
 
-	// 6) Reset Paxos state
 	r.log = make(map[uint64]*Slot)
 	r.commitIdx = 0
 	r.nextSeq = 1
@@ -975,25 +925,19 @@ func (r *Replica) ResetNode(ctx context.Context, req *api.ResetNodeReq) (*api.Re
 	r.leaderBallot = nil
 	r.leaderAddr = ""
 
-	// 7) Clear reply cache and tau tracking
 	r.lastReplyTau = make(map[string]int64)
 	r.replyCache = make(map[string]*api.ClientResp)
 	r.appliedTaus = make(map[int64]bool)
 
-	// 8) Clear view history
 	r.viewHistory = nil
 
-	// 9) Clear pending requests
 	r.pendingReqs = make(map[int64]struct{})
 
-	// 10) Reset checkpoint
 	r.lastCkptN = 0
 
-	// 11) Unsilence the node
 	r.gate.SetSilenced(false)
 	r.silenced = false
 
-	// 12) Clear disk store state if exists
 	if r.store != nil {
 		r.store.ClearState()
 	}
@@ -1003,11 +947,6 @@ func (r *Replica) ResetNode(ctx context.Context, req *api.ResetNodeReq) (*api.Re
 	return &api.ResetNodeResp{Ok: true}, nil
 }
 
-// Run2PCPrepare is called during 2PC prepare phase.
-// Per protocol: Check balance, acquire lock, EXECUTE the transaction, write WAL.
-// - Coordinator (sender's shard): checks balance, deducts from sender
-// - Participant (receiver's shard): adds to receiver
-// The function auto-detects role based on which account exists in this replica.
 func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	if tx.Phase != TwoPCPhasePrepare {
 		return fmt.Errorf("Run2PCPrepare: expected PREPARE phase")
@@ -1016,7 +955,6 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Determine which account(s) this replica owns (via bbolt).
 	senderBal, hasSender := r.accStore.Get(tx.Sender)
 	recvBal, hasReceiver := r.accStore.Get(tx.Receiver)
 
@@ -1024,7 +962,6 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 		return fmt.Errorf("this replica owns neither sender nor receiver")
 	}
 
-	// 1) Check for conflicting locks on the account(s) we own.
 	for _, ent := range r.locks2PC {
 		if hasSender {
 			if ent.sender == tx.Sender || ent.receiver == tx.Sender {
@@ -1038,15 +975,12 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 		}
 	}
 
-	// 2) If we own the sender (coordinator role), check balance.
 	if hasSender {
 		if senderBal < tx.Amount {
 			return fmt.Errorf("insufficient funds: have %d, need %d", senderBal, tx.Amount)
 		}
 	}
 
-	// 3) Write WAL entry BEFORE executing (for rollback on abort).
-	//    This records the current balances so we can restore them if needed.
 	r.wal[tx.TxID] = &WALEntry{
 		TxID:         tx.TxID,
 		Sender:       tx.Sender,
@@ -1060,9 +994,6 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	lg("WAL", r.id, "evt", "write", "txID", tx.TxID, "hasSender", hasSender, "hasReceiver", hasReceiver,
 		"oldSenderBal", senderBal, "oldRecvBal", recvBal)
 
-	// 4) Install lock for the account(s) we own.
-	// Note: prepareSeq is 0 here since this function is called directly (not via Paxos).
-	// The main flow uses Propose2PC which sets prepareSeq properly.
 	r.locks2PC[tx.TxID] = &lockEntry{
 		sender:     tx.Sender,
 		receiver:   tx.Receiver,
@@ -1070,8 +1001,6 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 		prepareSeq: 0,
 	}
 
-	// 5) EXECUTE the transaction (per protocol: execute during PREPARE).
-	//    Balance changes are applied now; WAL enables rollback on ABORT.
 	if hasSender {
 		newBal := senderBal - tx.Amount
 		_ = r.accStore.Set(tx.Sender, newBal)
@@ -1088,18 +1017,12 @@ func (r *Replica) Run2PCPrepare(ctx context.Context, tx *TwoPCTx) error {
 	return nil
 }
 
-// Run2PCDecide applies COMMIT/ABORT for a prepared 2PC tx.
-// Per protocol: Transaction was already executed during PREPARE.
-// - COMMIT: Just release lock, clear WAL, mark accounts as modified
-// - ABORT: Use WAL to rollback executed changes, then release lock
 func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	ent, ok := r.locks2PC[tx.TxID]
 	if !ok {
-		// Already applied or unknown tx; treat as no-op.
-		// Also clean up WAL if it exists (for idempotency).
 		delete(r.wal, tx.TxID)
 		return nil
 	}
@@ -1122,7 +1045,6 @@ func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 			"sender", ent.sender, "receiver", ent.receiver)
 
 	case TwoPCPhaseAbort:
-		// Use WAL to ROLLBACK the executed changes from PREPARE phase.
 		if hasWAL {
 			if walEntry.HasSender {
 				oldBal, _ := r.accStore.Get(walEntry.Sender)
@@ -1144,25 +1066,18 @@ func (r *Replica) Run2PCDecide(ctx context.Context, tx *TwoPCTx) error {
 		return fmt.Errorf("Run2PCDecide: unexpected phase %v", tx.Phase)
 	}
 
-	// Clean up lock and WAL entry
 	delete(r.locks2PC, tx.TxID)
 	delete(r.wal, tx.TxID)
 	return nil
 }
 
-// Propose2PC runs Paxos consensus for a 2PC operation (prepare/commit/abort).
-// This ensures all replicas in the cluster execute the 2PC operation.
-// Per protocol: PREPARE and COMMIT use the same sequence number 's', distinguished by P/C marker.
 func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 	lg("2PC", r.id, "evt", "propose_start", "txID", tx.TxID, "phase", tx.Phase)
 
 	var prepareSeq uint64
 
-	// First, run local validation (for prepare phase only).
-	// This ensures we don't waste consensus on an operation that will fail.
 	if tx.Phase == TwoPCPhasePrepare {
 		r.mu.Lock()
-		// Determine which account(s) this replica owns (via bbolt).
 		senderBal, hasSender := r.accStore.Get(tx.Sender)
 		_, hasReceiver := r.accStore.Get(tx.Receiver)
 
@@ -1171,7 +1086,6 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 			return fmt.Errorf("this replica owns neither sender nor receiver")
 		}
 
-		// Check for conflicting locks.
 		for _, ent := range r.locks2PC {
 			if hasSender {
 				if ent.sender == tx.Sender || ent.receiver == tx.Sender {
@@ -1187,7 +1101,6 @@ func (r *Replica) Propose2PC(ctx context.Context, tx *TwoPCTx) error {
 			}
 		}
 
-		// Check balance if we own the sender.
 		if hasSender {
 			if senderBal < tx.Amount {
 				r.mu.Unlock()

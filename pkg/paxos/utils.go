@@ -1,4 +1,3 @@
-// pkg/paxos/utils.go
 package paxos
 
 import (

@@ -1,22 +1,3 @@
-// cmd/reshard/main.go
-// Shard redistribution tool using hypergraph partitioning.
-//
-// This tool analyzes transaction history and computes optimal shard assignments
-// to minimize cross-shard transactions while maintaining balanced shards.
-//
-// Usage:
-//   go run cmd/reshard/main.go [command] [flags]
-//
-// Commands:
-//   analyze  - Analyze transaction log and show statistics
-//   plan     - Compute new shard assignments (dry run)
-//   execute  - Execute shard redistribution (moves data)
-//
-// Examples:
-//   go run cmd/reshard/main.go analyze
-//   go run cmd/reshard/main.go plan -output=reshard_plan.json
-//   go run cmd/reshard/main.go execute -plan=reshard_plan.json
-
 package main
 
 import (

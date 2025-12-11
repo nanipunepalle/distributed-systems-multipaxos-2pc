@@ -1,5 +1,4 @@
 // cmd/genconfig/main.go
-// Tool to generate node configuration files for a configurable number of clusters and nodes
 package main
 
 import (
@@ -10,7 +9,7 @@ import (
 	"path/filepath"
 )
 
-// NodeConfig matches the structure expected by cmd/node/main.go (original schema)
+// NodeConfig
 type NodeConfig struct {
 	NodeID        string     `json:"node_id"`
 	ClusterID     string     `json:"cluster_id"`
@@ -22,13 +21,11 @@ type NodeConfig struct {
 	TotalAccounts int        `json:"total_accounts"`
 }
 
-// PeerInfo for peers array (includes node_id)
 type PeerInfo struct {
 	NodeID string `json:"node_id"`
 	Addr   string `json:"addr"`
 }
 
-// ClientConfig for client.json (matches runner's expected format)
 type ClientConfig struct {
 	Bootstrap     []string            `json:"bootstrap"`
 	ShardMap      map[string]int      `json:"shard_map"`
@@ -37,7 +34,6 @@ type ClientConfig struct {
 	TotalAccounts int                 `json:"total_accounts"`
 }
 
-// NodeInfo for all_nodes in node configs
 type NodeInfo struct {
 	NodeID        string `json:"node_id"`
 	ClusterID     string `json:"cluster_id"`

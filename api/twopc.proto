@@ -5,7 +5,7 @@ package api;
 option go_package = "github.com/nanipunepalle/2pc-nanipunepalle/api;api";
 
 message TxId {
-  string id = 1;  // globally unique, e.g. "clientId:tau"
+  string id = 1;
 }
 
 message TxOp {
@@ -27,7 +27,7 @@ message PrepareTxReq {
 }
 
 message PrepareTxResp {
-  bool    ok   = 1;   // YES/NO vote
+  bool    ok   = 1;
   string  err  = 2;
 }
 
@@ -37,8 +37,8 @@ message CommitTxReq {
 
 // ACK response for commit - confirms participant has committed
 message CommitTxResp {
-  bool   ack = 1;   // true if commit was successful
-  string err = 2;   // error message if any
+  bool   ack = 1;
+  string err = 2;
 }
 
 message AbortTxReq {
@@ -47,8 +47,8 @@ message AbortTxReq {
 
 // ACK response for abort - confirms participant has aborted
 message AbortTxResp {
-  bool   ack = 1;   // true if abort was successful
-  string err = 2;   // error message if any
+  bool   ack = 1;
+  string err = 2;
 }
 
 message TxStatusReq {

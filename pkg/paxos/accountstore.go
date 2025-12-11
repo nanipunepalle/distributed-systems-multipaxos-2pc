@@ -1,4 +1,3 @@
-// pkg/paxos/accountstore.go
 package paxos
 
 import (
@@ -20,25 +19,20 @@ type AccountStore struct {
 }
 
 // NewAccountStore creates a new bbolt-based account store.
-// dbPath should be like "data/n1/accounts.db"
 func NewAccountStore(dataDir, nodeID string) (*AccountStore, error) {
-	// Ensure directory exists
 	if err := os.MkdirAll(dataDir, 0755); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
 
 	dbPath := filepath.Join(dataDir, "accounts.db")
-	// Use NoSync for performance - trades durability for speed
-	// In production, you might want to disable this or use NoFreelistSync instead
 	opts := &bolt.Options{
-		NoSync: true, // Skip fsync for better performance
+		NoSync: true,
 	}
 	db, err := bolt.Open(dbPath, 0600, opts)
 	if err != nil {
 		return nil, fmt.Errorf("open bbolt db: %w", err)
 	}
 
-	// Create the accounts bucket if it doesn't exist
 	err = db.Update(func(tx *bolt.Tx) error {
 		_, err := tx.CreateBucketIfNotExists(accountsBucket)
 		return err
@@ -106,7 +100,6 @@ func (s *AccountStore) Delete(accountID string) error {
 }
 
 // Update atomically updates an account balance.
-// The updateFn receives the current balance (0 if not exists) and returns the new balance.
 func (s *AccountStore) Update(accountID string, updateFn func(current int64) int64) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(accountsBucket)
@@ -126,10 +119,8 @@ func (s *AccountStore) Update(accountID string, updateFn func(current int64) int
 }
 
 // InitShard initializes accounts for a shard range with initial balance.
-// This clears existing data and creates accounts from start to end (inclusive).
 func (s *AccountStore) InitShard(start, end int, initBalance int64) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		// Delete and recreate the bucket to clear existing data
 		if err := tx.DeleteBucket(accountsBucket); err != nil && err != bolt.ErrBucketNotFound {
 			return err
 		}
@@ -138,7 +129,6 @@ func (s *AccountStore) InitShard(start, end int, initBalance int64) error {
 			return err
 		}
 
-		// Initialize accounts in the range
 		for i := start; i <= end; i++ {
 			key := []byte(strconv.Itoa(i))
 			if err := b.Put(key, int64ToBytes(initBalance)); err != nil {
@@ -149,7 +139,6 @@ func (s *AccountStore) InitShard(start, end int, initBalance int64) error {
 	})
 }
 
-// GetAll returns all accounts as a map (for debugging/inspection).
 func (s *AccountStore) GetAll() map[string]int64 {
 	result := make(map[string]int64)
 
@@ -167,7 +156,6 @@ func (s *AccountStore) GetAll() map[string]int64 {
 	return result
 }
 
-// GetModified returns balances for specific accounts (for PrintDB).
 func (s *AccountStore) GetModified(accountIDs []string) map[string]int64 {
 	result := make(map[string]int64)
 
@@ -188,7 +176,6 @@ func (s *AccountStore) GetModified(accountIDs []string) map[string]int64 {
 	return result
 }
 
-// BatchUpdate performs multiple account updates atomically.
 func (s *AccountStore) BatchUpdate(updates map[string]int64) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(accountsBucket)
@@ -205,8 +192,6 @@ func (s *AccountStore) BatchUpdate(updates map[string]int64) error {
 }
 
 // Transfer atomically transfers amount from sender to receiver.
-// Returns (success, error) - success is false if insufficient funds.
-// This uses a single bbolt transaction for both updates.
 func (s *AccountStore) Transfer(sender, receiver string, amount int64) (bool, error) {
 	var success bool
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -215,27 +200,23 @@ func (s *AccountStore) Transfer(sender, receiver string, amount int64) (bool, er
 			return fmt.Errorf("accounts bucket not found")
 		}
 
-		// Get sender balance
 		senderVal := b.Get([]byte(sender))
 		var senderBal int64
 		if senderVal != nil {
 			senderBal = bytesToInt64(senderVal)
 		}
 
-		// Check sufficient funds
 		if senderBal < amount {
 			success = false
-			return nil // Not an error, just insufficient funds
+			return nil
 		}
 
-		// Get receiver balance
 		receiverVal := b.Get([]byte(receiver))
 		var receiverBal int64
 		if receiverVal != nil {
 			receiverBal = bytesToInt64(receiverVal)
 		}
 
-		// Update both balances atomically
 		if err := b.Put([]byte(sender), int64ToBytes(senderBal-amount)); err != nil {
 			return err
 		}
@@ -249,7 +230,6 @@ func (s *AccountStore) Transfer(sender, receiver string, amount int64) (bool, er
 	return success, err
 }
 
-// Count returns the number of accounts in the store.
 func (s *AccountStore) Count() int {
 	var count int
 	s.db.View(func(tx *bolt.Tx) error {
@@ -262,7 +242,6 @@ func (s *AccountStore) Count() int {
 	return count
 }
 
-// Helper functions for int64 <-> bytes conversion
 func int64ToBytes(val int64) []byte {
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, uint64(val))

@@ -1,4 +1,3 @@
-// pkg/paxos/inspect.go
 package paxos
 
 import (
@@ -41,18 +40,6 @@ func (r *Replica) PrintLog(ctx context.Context, _ *emptypb.Empty) (*api.LogDump,
 	return &api.LogDump{Entries: entries}, nil
 }
 
-// func (r *Replica) PrintDB(ctx context.Context, _ *emptypb.Empty) (*api.DBDump, error) {
-// 	r.mu.Lock()
-// 	defer r.mu.Unlock()
-
-// 	pairs := make([]*api.DBPair, 0, len(r.accounts))
-// 	for k, v := range r.accounts {
-// 		pairs = append(pairs, &api.DBPair{Account: k, Balance: v})
-// 	}
-// 	sort.Slice(pairs, func(i, j int) bool { return pairs[i].Account < pairs[j].Account })
-// 	return &api.DBDump{Pairs: pairs}, nil
-// }
-
 func (r *Replica) PrintDB(ctx context.Context, _ *emptypb.Empty) (*api.DBDump, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -66,7 +53,6 @@ func (r *Replica) PrintDB(ctx context.Context, _ *emptypb.Empty) (*api.DBDump, e
 		})
 	}
 
-	// nice deterministic ordering: sort numerically by account id
 	sort.Slice(pairs, func(i, j int) bool {
 		ai, _ := strconv.Atoi(pairs[i].Account)
 		aj, _ := strconv.Atoi(pairs[j].Account)
@@ -76,9 +62,6 @@ func (r *Replica) PrintDB(ctx context.Context, _ *emptypb.Empty) (*api.DBDump, e
 	return &api.DBDump{Pairs: pairs}, nil
 }
 
-// GetBalance returns the balance for a specific account from the bbolt store.
-// This is used for read-only balance queries and returns the actual balance,
-// not just modified accounts.
 func (r *Replica) GetBalance(account string) (int64, bool) {
 	if r.accStore == nil {
 		return 0, false

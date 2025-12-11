@@ -75,11 +75,8 @@ func (d *diskStore) LoadState() (*api.Ballot, map[uint64]*Slot, error) {
 	return &prom, out, nil
 }
 
-// SaveState atomically persists (promised, logmap). Passing nil leaves a section unchanged.
-// DISABLED: Disk persistence is disabled for performance. State is kept in memory only.
+// SaveState is a no-op (disk persistence disabled for performance).
 func (d *diskStore) SaveState(promised *api.Ballot, logmap map[uint64]*Slot) error {
-	// No-op: Skip disk I/O for better performance.
-	// For crash recovery, re-enable the code below.
 	return nil
 
 	/*

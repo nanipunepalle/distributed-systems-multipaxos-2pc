@@ -127,8 +127,7 @@ func main() {
 		NodeID:  cfg.NodeID,
 		ShardID: cfg.ShardID,
 		Replica: replica, // use Paxos to log prepare/commit
-		// ShardKV: replica.State(), // underlying KV store
-		Logger: log.Default(),
+		Logger:  log.Default(),
 	})
 
 	// ----------------------------------------------------
@@ -143,9 +142,6 @@ func main() {
 	// 	Logger:      log.Default(),
 	// })
 
-	// ----------------------------------------------------
-	// Bank service (client API) – intra-shard only
-	// ----------------------------------------------------
 	bankSvc := shard.NewBankService(shard.BankConfig{
 		Replica:  replica,
 		ShardMap: shardMap,

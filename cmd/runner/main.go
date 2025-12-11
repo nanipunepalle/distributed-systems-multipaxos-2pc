@@ -25,9 +25,9 @@ import (
 
 type PerformanceStats struct {
 	mu             sync.Mutex
-	latencies      []time.Duration // All transaction latencies
-	readLatencies  []time.Duration // Balance query latencies
-	writeLatencies []time.Duration // Transfer latencies
+	latencies      []time.Duration
+	readLatencies  []time.Duration
+	writeLatencies []time.Duration
 	successCount   int
 	failCount      int
 	readCount      int
@@ -195,16 +195,14 @@ func percentileDuration(d []time.Duration, p int) time.Duration {
 // ---------------------------
 
 type ClientConfig struct {
-	Bootstrap     []string            `json:"bootstrap"`      // e.g. [leader shard1, leader shard2, leader shard3]
-	ShardMap      map[string]int      `json:"shard_map"`      // account→shard (or prefix→shard)
-	Nodes         map[string]string   `json:"nodes"`          // nodeID ("n1") -> addr ("localhost:9001")
-	Clusters      map[string][]string `json:"clusters"`       // shardID ("1") -> [addr1, addr2, addr3]
-	TotalAccounts int                 `json:"total_accounts"` // total number of accounts
+	Bootstrap     []string            `json:"bootstrap"`
+	ShardMap      map[string]int      `json:"shard_map"`
+	Nodes         map[string]string   `json:"nodes"`
+	Clusters      map[string][]string `json:"clusters"`
+	TotalAccounts int                 `json:"total_accounts"`
 }
 
 // shardForAccount returns shard id for a given account.
-// Dynamic mode: calculates shard based on number of clusters detected in config.
-// Fallback: if account is non-numeric, use cfg.ShardMap (for small tests).
 func shardForAccount(cfg ClientConfig, acc string) int {
 	acc = strings.TrimSpace(acc)
 	if acc == "" {
@@ -214,11 +212,11 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 	// Determine number of shards from config
 	numShards := len(cfg.Clusters)
 	if numShards == 0 {
-		numShards = 3 // Default fallback
+		numShards = 3
 	}
 	totalAccounts := cfg.TotalAccounts
 	if totalAccounts == 0 {
-		totalAccounts = 9000 // Default for backward compatibility
+		totalAccounts = 9000 // Default
 	}
 	accountsPerShard := totalAccounts / numShards
 
@@ -235,7 +233,6 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 		return shard
 	}
 
-	// --- Fallback: old ShardMap behavior (for A,B,C... tests) ---
 	if id, ok := cfg.ShardMap[acc]; ok {
 		return id
 	}
@@ -248,12 +245,9 @@ func shardForAccount(cfg ClientConfig, acc string) int {
 }
 
 // bootstrapForAccount returns a slice of addresses for the account's shard.
-// It returns ALL nodes in the cluster (not just bootstrap) to enable failover
-// when the leader is unavailable.
 func bootstrapForAccount(cfg ClientConfig, acc string) []string {
 	shardID := shardForAccount(cfg, acc)
 	if shardID <= 0 {
-		// unknown shard → just use all bootstrap nodes as-is
 		return cfg.Bootstrap
 	}
 
@@ -327,7 +321,6 @@ func parseLiveNodes(raw string) []string {
 	return out
 }
 
-// returns (sender, receiver, amount, ok)
 func parseTxnCommand(cmd string) (string, string, int32, bool) {
 	s := strings.TrimSpace(cmd)
 	if !strings.HasPrefix(s, "(") || !strings.HasSuffix(s, ")") {
@@ -348,7 +341,6 @@ func parseTxnCommand(cmd string) (string, string, int32, bool) {
 	return from, to, int32(v), true
 }
 
-// returns (kind, nodeID, ok) where kind is "F" or "R"
 func parseFailRecover(cmd string) (string, string, bool) {
 	s := strings.TrimSpace(cmd)
 	if len(s) < 4 {
@@ -368,7 +360,6 @@ func parseFailRecover(cmd string) (string, string, bool) {
 }
 
 // parseBalanceQuery parses "(account)" format for read-only balance queries.
-// Returns (account, ok).
 func parseBalanceQuery(cmd string) (string, bool) {
 	s := strings.TrimSpace(cmd)
 	if !strings.HasPrefix(s, "(") || !strings.HasSuffix(s, ")") {
@@ -429,7 +420,7 @@ func sendBalanceRPC(addr string, req *api.BalanceReq) (*api.BalanceResp, string,
 		return nil, "", err
 	}
 
-	// If leader_addr is given and different → redirect
+	// If leader_addr is given and different, redirect
 	if resp.LeaderAddr != "" && resp.LeaderAddr != addr {
 		return resp, resp.LeaderAddr, nil
 	}
@@ -437,7 +428,7 @@ func sendBalanceRPC(addr string, req *api.BalanceReq) (*api.BalanceResp, string,
 }
 
 func doBalance(cfg ClientConfig, account string) {
-	start := time.Now() // Start timing
+	start := time.Now()
 
 	req := &api.BalanceReq{
 		Account: account,
@@ -466,14 +457,14 @@ func doBalance(cfg ClientConfig, account string) {
 		}
 
 		// Print the balance result
-		latency := time.Since(start) // End timing
+		latency := time.Since(start)
 		perfStats.RecordRead(latency, true)
 		fmt.Printf("PrintBalance(%s); Output: %s : %d\n", account, addr, resp.Balance)
 		log.Printf("[BAL] account=%s balance=%d via %s latency=%v", account, resp.Balance, addr, latency)
 		return
 	}
 
-	latency := time.Since(start) // End timing (failed)
+	latency := time.Since(start)
 	perfStats.RecordRead(latency, false)
 	log.Printf("[BAL] all bootstrap nodes failed for account %s latency=%v", account, latency)
 }
@@ -532,7 +523,7 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 			continue
 		}
 
-		// Insufficient balance - treat as success (application-level rejection, not system failure)
+		// Insufficient balance - treat as success
 		if strings.Contains(errMsg, "insufficient") || strings.Contains(errMsg, "balance") {
 			latency := time.Since(start)
 			perfStats.RecordWrite(latency, true) // Count as success
@@ -541,13 +532,13 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 		}
 
 		// Real system failure - don't retry
-		latency := time.Since(start) // End timing (transaction failed)
+		latency := time.Since(start)
 		perfStats.RecordWrite(latency, false)
 		log.Printf("[XFER] transaction failed: %s latency=%v", errMsg, latency)
 		return
 	}
 
-	latency := time.Since(start) // End timing (all nodes failed)
+	latency := time.Since(start)
 	perfStats.RecordWrite(latency, false)
 	log.Printf("[XFER] all nodes failed, last error: %s latency=%v", lastErr, latency)
 }
@@ -612,7 +603,6 @@ func resetAllNodes(cfg ClientConfig) {
 	log.Printf("[SETUP] Resetting all nodes to fresh state...")
 
 	for nodeID, addr := range cfg.Nodes {
-		// Determine shard ID from node ID (e.g., n1-n3 = shard 1, n4-n6 = shard 2, n7-n9 = shard 3)
 		var shardID uint32
 		if len(nodeID) >= 2 && nodeID[0] == 'n' {
 			if num, err := strconv.Atoi(nodeID[1:]); err == nil {
@@ -713,7 +703,6 @@ func main() {
 		log.Fatalf("csv has no data rows")
 	}
 
-	// parse rows (skip header); support blank Set / LiveNodes cells that inherit previous
 	sets := make(map[int][]TestRow)
 
 	var lastSet int
@@ -826,13 +815,10 @@ func main() {
 			continue
 		}
 
-		// Automatically reset all nodes to fresh state before each test set
 		fmt.Printf("\n*** Resetting all nodes to fresh state before running set %d...\n", set)
 		resetAllNodes(cfg)
 
 		// Setup live nodes for this set:
-		// 1. Unsilence all nodes first
-		// 2. Silence nodes NOT in the live nodes list
 		liveNodes := rows[0].LiveNodes
 		setupLiveNodes(cfg, liveNodes)
 
@@ -856,7 +842,6 @@ func main() {
 				continue
 			}
 
-			// Try transfer transaction (sender, receiver, amount)
 			from, to, amt, ok := parseTxnCommand(cmd)
 			if ok {
 				tau := time.Now().UnixNano()
@@ -864,7 +849,6 @@ func main() {
 				continue
 			}
 
-			// Try balance query (account) - single parameter
 			if account, ok := parseBalanceQuery(cmd); ok {
 				doBalance(cfg, account)
 				continue
@@ -873,7 +857,6 @@ func main() {
 			fmt.Printf("[SET %d] WARNING: could not parse command: %s\n", set, cmd)
 		}
 
-		// Stop timing and print performance for this set
 		perfStats.Stop()
 		Performance()
 	}

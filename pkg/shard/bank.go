@@ -14,11 +14,10 @@ import (
 type BankService struct {
 	api.UnimplementedBankServiceServer
 
-	replica *paxos.Replica
-	logger  *log.Logger
-
+	replica     *paxos.Replica
+	logger      *log.Logger
 	shardMap    *Mapping
-	participant *twopc.Participant // handy if you want local checks later
+	participant *twopc.Participant
 }
 
 type BankConfig struct {
@@ -40,14 +39,10 @@ func NewBankService(cfg BankConfig) *BankService {
 	}
 }
 
-// shardForAccountID uses dynamic shard calculation
 func shardForAccountID(acc string) uint32 {
 	return ShardForAccountStatic(acc)
 }
 
-// --------------------------------------
-// Balance: read from Paxos-replicated DB
-// --------------------------------------
 func (b *BankService) Balance(
 	ctx context.Context,
 	req *api.BalanceReq,
@@ -61,10 +56,8 @@ func (b *BankService) Balance(
 		}, nil
 	}
 
-	// Get balance directly from accounts map (not just modified accounts)
 	bal, exists := b.replica.GetBalance(acc)
 	if !exists {
-		// Account doesn't exist in this shard
 		return &api.BalanceResp{
 			Ok:      true,
 			Balance: 0,
@@ -79,9 +72,6 @@ func (b *BankService) Balance(
 	}, nil
 }
 
-// -----------------------------------------------------
-// Transfer: INTRA-SHARD ONLY, via Paxos ClientRequest
-// -----------------------------------------------------
 func (b *BankService) Transfer(
 	ctx context.Context,
 	req *api.TransferReq,
@@ -97,9 +87,8 @@ func (b *BankService) Transfer(
 	rShard := shardForAccountID(req.GetReceiver())
 	myShard := b.replica.ShardID()
 
-	// -------- Intra-shard: old Paxos path --------
+	// Intra-shard transfer via Paxos
 	if sShard == rShard && sShard == myShard {
-		// your existing ClientRequest path:
 		creq := &api.ClientReq{
 			ClientId: req.GetClientId(),
 			Tau:      req.GetTau(),
@@ -128,7 +117,6 @@ func (b *BankService) Transfer(
 				CoordinatorAddr: b.replica.Addr(),
 			}, nil
 		}
-		// Log successful intra-shard transaction
 		reshard.LogTransaction(req.GetSender(), req.GetReceiver(), false)
 		return &api.TransferResp{
 			Ok:              true,
@@ -137,10 +125,8 @@ func (b *BankService) Transfer(
 		}, nil
 	}
 
-	// -------- Cross-shard: 2PC path --------
-	// Only sender shard acts as coordinator.
+	// Cross-shard transfer via 2PC (only sender shard acts as coordinator)
 	if sShard != myShard {
-		// just tell client this isn't the right coordinator
 		return &api.TransferResp{
 			Ok:              false,
 			Err:             "not coordinator shard for sender",
@@ -149,7 +135,6 @@ func (b *BankService) Transfer(
 		}, nil
 	}
 
-	// senderShard := b.replica.ShardID()
 	receiverShard := b.shardMap.ShardForAccount(req.GetReceiver())
 
 	participantAddr, ok := b.shardMap.LeaderAddr(receiverShard)
@@ -161,7 +146,6 @@ func (b *BankService) Transfer(
 		}, nil
 	}
 
-	// We ARE the sender shard; run 2PC with receiver shard.
 	err := twopc.RunCoordinator2PC(ctx, twopc.CoordConfig{
 		ClientId:        req.GetClientId(),
 		Tau:             req.GetTau(),
@@ -182,7 +166,6 @@ func (b *BankService) Transfer(
 		}, nil
 	}
 
-	// Log successful cross-shard transaction
 	reshard.LogTransaction(req.GetSender(), req.GetReceiver(), true)
 
 	return &api.TransferResp{
