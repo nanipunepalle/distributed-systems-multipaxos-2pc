@@ -12,11 +12,183 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"google.golang.org/grpc"
 )
+
+// ---------------------------
+// Performance Statistics
+// ---------------------------
+
+type PerformanceStats struct {
+	mu             sync.Mutex
+	latencies      []time.Duration // All transaction latencies
+	readLatencies  []time.Duration // Balance query latencies
+	writeLatencies []time.Duration // Transfer latencies
+	successCount   int
+	failCount      int
+	readCount      int
+	writeCount     int
+	startTime      time.Time
+	endTime        time.Time
+}
+
+var perfStats = &PerformanceStats{}
+
+func (p *PerformanceStats) Reset() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.latencies = nil
+	p.readLatencies = nil
+	p.writeLatencies = nil
+	p.successCount = 0
+	p.failCount = 0
+	p.readCount = 0
+	p.writeCount = 0
+	p.startTime = time.Time{}
+	p.endTime = time.Time{}
+}
+
+func (p *PerformanceStats) Start() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.startTime = time.Now()
+}
+
+func (p *PerformanceStats) Stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.endTime = time.Now()
+}
+
+func (p *PerformanceStats) RecordRead(latency time.Duration, success bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.latencies = append(p.latencies, latency)
+	p.readLatencies = append(p.readLatencies, latency)
+	p.readCount++
+	if success {
+		p.successCount++
+	} else {
+		p.failCount++
+	}
+}
+
+func (p *PerformanceStats) RecordWrite(latency time.Duration, success bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.latencies = append(p.latencies, latency)
+	p.writeLatencies = append(p.writeLatencies, latency)
+	p.writeCount++
+	if success {
+		p.successCount++
+	} else {
+		p.failCount++
+	}
+}
+
+// Performance prints throughput and latency statistics
+func Performance() {
+	perfStats.mu.Lock()
+	defer perfStats.mu.Unlock()
+
+	if len(perfStats.latencies) == 0 {
+		fmt.Println("\n=== Performance ===")
+		fmt.Println("No transactions recorded.")
+		return
+	}
+
+	duration := perfStats.endTime.Sub(perfStats.startTime).Seconds()
+	if duration <= 0 {
+		duration = 1 // Avoid division by zero
+	}
+
+	totalTxns := len(perfStats.latencies)
+	throughput := float64(totalTxns) / duration
+
+	// Calculate latency percentiles
+	sortedLatencies := make([]time.Duration, len(perfStats.latencies))
+	copy(sortedLatencies, perfStats.latencies)
+	sort.Slice(sortedLatencies, func(i, j int) bool {
+		return sortedLatencies[i] < sortedLatencies[j]
+	})
+
+	avgLatency := calcAvgDuration(sortedLatencies)
+	p50 := percentileDuration(sortedLatencies, 50)
+	p90 := percentileDuration(sortedLatencies, 90)
+	p99 := percentileDuration(sortedLatencies, 99)
+
+	fmt.Println("\n" + strings.Repeat("=", 60))
+	fmt.Println("                     PERFORMANCE")
+	fmt.Println(strings.Repeat("=", 60))
+
+	fmt.Printf("\n📊 Overall Statistics:\n")
+	fmt.Printf("   Total Duration:    %.2f seconds\n", duration)
+	fmt.Printf("   Total Transactions: %d\n", totalTxns)
+	fmt.Printf("   Successful:        %d (%.1f%%)\n", perfStats.successCount, pctOf(perfStats.successCount, totalTxns))
+	fmt.Printf("   Failed:            %d (%.1f%%)\n", perfStats.failCount, pctOf(perfStats.failCount, totalTxns))
+	fmt.Printf("   Throughput:        %.2f txns/sec\n", throughput)
+
+	fmt.Printf("\n📈 Transaction Mix:\n")
+	fmt.Printf("   Read (Balance):    %d (%.1f%%)\n", perfStats.readCount, pctOf(perfStats.readCount, totalTxns))
+	fmt.Printf("   Write (Transfer):  %d (%.1f%%)\n", perfStats.writeCount, pctOf(perfStats.writeCount, totalTxns))
+
+	fmt.Printf("\n⏱️  Latency (all transactions):\n")
+	fmt.Printf("   Min:     %v\n", sortedLatencies[0])
+	fmt.Printf("   P50:     %v\n", p50)
+	fmt.Printf("   P90:     %v\n", p90)
+	fmt.Printf("   P99:     %v\n", p99)
+	fmt.Printf("   Max:     %v\n", sortedLatencies[len(sortedLatencies)-1])
+	fmt.Printf("   Avg:     %v\n", avgLatency)
+
+	// Breakdown by type if both exist
+	if len(perfStats.readLatencies) > 0 && len(perfStats.writeLatencies) > 0 {
+		fmt.Printf("\n⏱️  Read Latency:\n")
+		sortedReads := make([]time.Duration, len(perfStats.readLatencies))
+		copy(sortedReads, perfStats.readLatencies)
+		sort.Slice(sortedReads, func(i, j int) bool { return sortedReads[i] < sortedReads[j] })
+		fmt.Printf("   Avg:     %v\n", calcAvgDuration(sortedReads))
+		fmt.Printf("   P99:     %v\n", percentileDuration(sortedReads, 99))
+
+		fmt.Printf("\n⏱️  Write Latency:\n")
+		sortedWrites := make([]time.Duration, len(perfStats.writeLatencies))
+		copy(sortedWrites, perfStats.writeLatencies)
+		sort.Slice(sortedWrites, func(i, j int) bool { return sortedWrites[i] < sortedWrites[j] })
+		fmt.Printf("   Avg:     %v\n", calcAvgDuration(sortedWrites))
+		fmt.Printf("   P99:     %v\n", percentileDuration(sortedWrites, 99))
+	}
+
+	fmt.Println(strings.Repeat("=", 60))
+}
+
+func pctOf(n, total int) float64 {
+	if total == 0 {
+		return 0
+	}
+	return float64(n) / float64(total) * 100
+}
+
+func calcAvgDuration(d []time.Duration) time.Duration {
+	if len(d) == 0 {
+		return 0
+	}
+	var sum time.Duration
+	for _, v := range d {
+		sum += v
+	}
+	return sum / time.Duration(len(d))
+}
+
+func percentileDuration(d []time.Duration, p int) time.Duration {
+	if len(d) == 0 {
+		return 0
+	}
+	idx := int(float64(len(d)-1) * float64(p) / 100)
+	return d[idx]
+}
 
 // ---------------------------
 // Client config (same as client)
@@ -265,6 +437,8 @@ func sendBalanceRPC(addr string, req *api.BalanceReq) (*api.BalanceResp, string,
 }
 
 func doBalance(cfg ClientConfig, account string) {
+	start := time.Now() // Start timing
+
 	req := &api.BalanceReq{
 		Account: account,
 	}
@@ -277,29 +451,36 @@ func doBalance(cfg ClientConfig, account string) {
 	for _, addr := range addrs {
 		resp, redirect, err := sendBalanceRPC(addr, req)
 		if err != nil {
-			log.Printf("[BAL] error contacting %s: %v", addr, err)
+			log.Printf("[BAL] error contacting %s: %v, trying next node", addr, err)
 			continue
 		}
 
 		if redirect != "" {
 			log.Printf("[BAL] redirect to leader %s", redirect)
-			resp, _, err = sendBalanceRPC(redirect, req)
+			redirectResp, _, err := sendBalanceRPC(redirect, req)
 			if err != nil {
-				log.Printf("[BAL] redirect failed: %v", err)
+				log.Printf("[BAL] redirect to %s failed: %v, trying next node", redirect, err)
 				continue
 			}
+			resp = redirectResp
 		}
 
 		// Print the balance result
+		latency := time.Since(start) // End timing
+		perfStats.RecordRead(latency, true)
 		fmt.Printf("PrintBalance(%s); Output: %s : %d\n", account, addr, resp.Balance)
-		log.Printf("[BAL] account=%s balance=%d via %s", account, resp.Balance, addr)
+		log.Printf("[BAL] account=%s balance=%d via %s latency=%v", account, resp.Balance, addr, latency)
 		return
 	}
 
-	log.Printf("[BAL] all bootstrap nodes failed for account %s", account)
+	latency := time.Since(start) // End timing (failed)
+	perfStats.RecordRead(latency, false)
+	log.Printf("[BAL] all bootstrap nodes failed for account %s latency=%v", account, latency)
 }
 
 func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string, amt int32) {
+	start := time.Now() // Start timing
+
 	req := &api.TransferReq{
 		ClientId: clientID,
 		Tau:      tau,
@@ -333,7 +514,9 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 		}
 
 		if resp.Ok {
-			log.Printf("[XFER] success tx_id=%s via %s", resp.TxId, addr)
+			latency := time.Since(start) // End timing (success)
+			perfStats.RecordWrite(latency, true)
+			log.Printf("[XFER] success tx_id=%s via %s latency=%v", resp.TxId, addr, latency)
 			return // Success - exit
 		}
 
@@ -352,11 +535,15 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 		}
 
 		// Real transaction failure - don't retry
-		log.Printf("[XFER] transaction failed: %s", errMsg)
+		latency := time.Since(start) // End timing (transaction failed)
+		perfStats.RecordWrite(latency, false)
+		log.Printf("[XFER] transaction failed: %s latency=%v", errMsg, latency)
 		return
 	}
 
-	log.Printf("[XFER] all nodes failed, last error: %s", lastErr)
+	latency := time.Since(start) // End timing (all nodes failed)
+	perfStats.RecordWrite(latency, false)
+	log.Printf("[XFER] all nodes failed, last error: %s latency=%v", lastErr, latency)
 }
 
 // ---------------------------
@@ -643,6 +830,10 @@ func main() {
 		liveNodes := rows[0].LiveNodes
 		setupLiveNodes(cfg, liveNodes)
 
+		// Reset and start performance tracking for this set
+		perfStats.Reset()
+		perfStats.Start()
+
 		// Execute commands in order
 		clientID := fmt.Sprintf("runner-set%d", set)
 		for idx, row := range rows {
@@ -675,6 +866,10 @@ func main() {
 
 			fmt.Printf("[SET %d] WARNING: could not parse command: %s\n", set, cmd)
 		}
+
+		// Stop timing and print performance for this set
+		perfStats.Stop()
+		Performance()
 	}
 
 	fmt.Println("\nAll sets processed.")
