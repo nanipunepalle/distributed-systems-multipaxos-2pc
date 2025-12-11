@@ -1,0 +1,206 @@
+syntax = "proto3";
+
+package api;
+
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/nanipunepalle/2pc-nanipunepalle/api;api";
+
+message Ballot {
+  uint64 n = 1;
+  string id = 2;
+}
+
+message Tx {
+  string sender   = 1;
+  string receiver = 2;
+  int32  amount   = 3;
+}
+
+message ClientReq {
+  string client_id = 1;
+  int64  tau       = 2;
+  Tx     tx        = 3;
+  uint32 shard_id  = 4;
+}
+
+message ClientResp {
+  string client_id = 1;
+  int64  tau       = 2;
+  bool   ok        = 3;
+  string err       = 4;
+  string res       = 5;
+  string leader_addr = 6;
+}
+
+message PromiseReq {
+  Ballot b = 1;
+  string leader_addr = 2;
+}
+
+message LogEntry {
+  Ballot b   = 1;
+  uint64 s   = 2;
+  bytes  val = 3;
+}
+
+message PromiseResp {
+  bool ok = 1;
+  Ballot b = 2;
+  Ballot accept_num = 3;
+  bytes accept_val = 4;
+  string err = 5;
+
+  repeated LogEntry accept_log = 6;
+  uint64 checkpointN = 7;
+  bytes checkpointDigest = 8; // optional
+}
+
+message AcceptReq  {
+  Ballot b = 1;
+  uint64 s = 2;
+  bytes  val = 3;
+  string leader_addr = 4;
+}
+
+message AcceptedResp {
+  bool ok = 1;
+  Ballot b = 2;
+  string err = 3;
+  string from = 4;
+}
+
+message CommitReq  {
+  Ballot b = 1;
+  uint64 s = 2;
+  bytes  val = 3;
+  string leader_addr = 4;
+}
+
+message NewViewReq {
+  Ballot b = 1;
+  string leader_addr = 2;
+  repeated LogEntry entries = 3;
+  uint64 checkpointN = 4;
+  bytes checkpointDigest = 5; // optional
+}
+
+message NewViewResp {
+  bool ok = 1;
+  string err = 2;
+}
+
+message SeqQuery {
+  uint64 seq = 1;
+}
+
+message LogEntryMeta {
+  Ballot b = 1;
+  uint64 seq = 2;
+  string status = 3;
+  string val = 4;
+}
+
+message LogDump {
+  repeated LogEntryMeta entries = 1;
+}
+
+message DBPair {
+  string account = 1;
+  int64  balance = 2;
+}
+message DBDump {
+  repeated DBPair pairs = 1;
+}
+
+message StatusEntry {
+  string node_id = 1;
+  uint64 seq     = 2;
+  string status  = 3;
+}
+message StatusDump {
+  repeated StatusEntry entries = 1;
+}
+
+message ViewDump {
+  repeated NewViewReq views = 1;
+}
+
+message FetchLeaderResult {
+  string leader_addr = 1;
+}
+
+message SilenceReq { bool enable = 1; }
+
+message CheckpointMsg {
+  uint64 n = 1;
+  map<string, int64> state = 2;
+  bytes digest = 3; // optional
+}
+
+message CheckpointResp { bool ok = 1; string err = 2; }
+
+message ShardRange {
+  uint32 shard_id = 1;
+  uint32 start    = 2;
+  uint32 end      = 3;
+}
+
+// Reset request - reinitializes node to fresh state
+message ResetNodeReq {
+  uint32 shard_id = 1;  // shard ID for account range initialization
+}
+
+message ResetNodeResp {
+  bool   ok  = 1;
+  string err = 2;
+}
+
+// MoveAccount messages for resharding
+message MoveAccountOutReq {
+  string account = 1;
+}
+
+message MoveAccountOutResp {
+  bool   ok      = 1;
+  string err     = 2;
+  int64  balance = 3;
+}
+
+message MoveAccountInReq {
+  string account = 1;
+  int64  balance = 2;
+}
+
+message MoveAccountInResp {
+  bool   ok  = 1;
+  string err = 2;
+}
+
+service PaxosReplica {
+  rpc ClientRequest(ClientReq) returns (ClientResp);
+
+  rpc Prepare(PromiseReq) returns (PromiseResp);
+  rpc Accept(AcceptReq)   returns (AcceptedResp);
+  rpc Commit(CommitReq)   returns (google.protobuf.Empty);
+  rpc NewView(NewViewReq) returns (NewViewResp);
+  rpc FetchLeader(google.protobuf.Empty) returns (FetchLeaderResult);
+  rpc SetSilence(SilenceReq) returns (google.protobuf.Empty);
+
+  rpc PrintLog(google.protobuf.Empty)      returns (LogDump);
+  rpc PrintDB(google.protobuf.Empty)       returns (DBDump);
+  rpc PrintStatus(SeqQuery)                returns (StatusDump);
+  rpc PrintView(google.protobuf.Empty)     returns (ViewDump);
+
+  rpc Checkpoint(CheckpointMsg)            returns (CheckpointResp);
+  rpc FetchCheckpoint(google.protobuf.Empty) returns (CheckpointMsg);
+
+  rpc SetShardRange(ShardRange) returns (google.protobuf.Empty);
+
+  // Resharding RPCs
+  rpc MoveAccountOut(MoveAccountOutReq) returns (MoveAccountOutResp);
+  rpc MoveAccountIn(MoveAccountInReq)   returns (MoveAccountInResp);
+
+  // Reset node to fresh state (for testing)
+  rpc ResetNode(ResetNodeReq) returns (ResetNodeResp);
+}

@@ -1,0 +1,8 @@
+{
+    "editor.formatOnSave": true,
+    "go.formatTool": "gofmt",
+    "editor.tabSize": 4,
+    "editor.detectIndentation": true,
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true
+}
