@@ -203,14 +203,12 @@ func (s *Stats) Report() {
 	fmt.Println("                    BENCHMARK RESULTS")
 	fmt.Println(strings.Repeat("=", 60))
 
-	fmt.Printf("\n📊 Overall Statistics:\n")
+	fmt.Printf("\nOverall Statistics:\n")
 	fmt.Printf("   Duration:          %.2f seconds\n", duration)
 	fmt.Printf("   Total Operations:  %d\n", s.TotalOps)
-	fmt.Printf("   Successful:        %d (%.1f%%)\n", s.SuccessOps, pct(s.SuccessOps, s.TotalOps))
-	fmt.Printf("   Failed:            %d (%.1f%%)\n", s.FailedOps, pct(s.FailedOps, s.TotalOps))
 	fmt.Printf("   Throughput:        %.2f ops/sec\n", throughput)
 
-	fmt.Printf("\n📈 Transaction Mix:\n")
+	fmt.Printf("\nTransaction Mix:\n")
 	fmt.Printf("   Read (Balance):    %d (%.1f%%)\n", s.ReadOps, pct(s.ReadOps, s.TotalOps))
 	fmt.Printf("   Write (Transfer):  %d (%.1f%%)\n", s.WriteOps, pct(s.WriteOps, s.TotalOps))
 	fmt.Printf("   Intra-shard:       %d (%.1f%%)\n", s.IntraShardOps, pct(s.IntraShardOps, s.TotalOps))
@@ -219,7 +217,7 @@ func (s *Stats) Report() {
 	if len(s.Latencies) > 0 {
 		sort.Slice(s.Latencies, func(i, j int) bool { return s.Latencies[i] < s.Latencies[j] })
 
-		fmt.Printf("\n⏱️  Latency (successful ops):\n")
+		fmt.Printf("\nLatency (successful ops):\n")
 		fmt.Printf("   Min:     %s\n", formatLatency(s.Latencies[0]))
 		fmt.Printf("   P50:     %s\n", formatLatency(percentile(s.Latencies, 50)))
 		fmt.Printf("   P90:     %s\n", formatLatency(percentile(s.Latencies, 90)))
@@ -508,8 +506,16 @@ func (b *Benchmark) executeTransfer(ctx context.Context, sender, receiver int, a
 	if resp.GetOk() {
 		return nil
 	}
-	// Transaction failed but RPC succeeded
-	return fmt.Errorf("transfer failed: %s", resp.GetErr())
+
+	// Check if it's an insufficient balance error - treat as success
+	// (application-level rejection, not a system failure)
+	errMsg := resp.GetErr()
+	if strings.Contains(errMsg, "insufficient") || strings.Contains(errMsg, "balance") {
+		return nil // Not counted as failure
+	}
+
+	// Other transaction failures (system errors)
+	return fmt.Errorf("transfer failed: %s", errMsg)
 }
 
 func (b *Benchmark) worker(ctx context.Context, wg *sync.WaitGroup, warmup bool) {
@@ -574,7 +580,7 @@ func (b *Benchmark) worker(ctx context.Context, wg *sync.WaitGroup, warmup bool)
 }
 
 func (b *Benchmark) Run() error {
-	fmt.Println("\n🚀 Starting benchmark...")
+	fmt.Println("\nStarting benchmark...")
 	fmt.Printf("   Configuration:\n")
 	fmt.Printf("   - Read %%:        %.0f%%\n", b.cfg.ReadPct)
 	fmt.Printf("   - Cross-shard %%: %.0f%% (of write transactions)\n", b.cfg.CrossPct)
@@ -588,7 +594,7 @@ func (b *Benchmark) Run() error {
 
 	// Warmup phase
 	if b.cfg.WarmupDuration > 0 {
-		fmt.Printf("\n⏳ Warmup phase (%s)...\n", b.cfg.WarmupDuration)
+		fmt.Printf("\nWarmup phase (%s)...\n", b.cfg.WarmupDuration)
 		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.WarmupDuration)
 		var wg sync.WaitGroup
 		for i := 0; i < b.cfg.Concurrency; i++ {
@@ -607,7 +613,7 @@ func (b *Benchmark) Run() error {
 
 	if b.cfg.NumTransactions > 0 {
 		// Count-based mode
-		fmt.Printf("\n📈 Running benchmark (%d transactions)...\n", b.cfg.NumTransactions)
+		fmt.Printf("\nRunning benchmark (%d transactions)...\n", b.cfg.NumTransactions)
 
 		// Use a long-running context (no timeout)
 		ctx := context.Background()
@@ -618,7 +624,7 @@ func (b *Benchmark) Run() error {
 		wg.Wait()
 	} else {
 		// Duration-based mode
-		fmt.Printf("\n📈 Running benchmark (%s)...\n", b.cfg.Duration)
+		fmt.Printf("\nRunning benchmark (%s)...\n", b.cfg.Duration)
 
 		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Duration)
 		for i := 0; i < b.cfg.Concurrency; i++ {

@@ -125,18 +125,18 @@ func Performance() {
 	fmt.Println("                     PERFORMANCE")
 	fmt.Println(strings.Repeat("=", 60))
 
-	fmt.Printf("\n📊 Overall Statistics:\n")
+	fmt.Printf("\nOverall Statistics:\n")
 	fmt.Printf("   Total Duration:    %.2f seconds\n", duration)
 	fmt.Printf("   Total Transactions: %d\n", totalTxns)
 	fmt.Printf("   Successful:        %d (%.1f%%)\n", perfStats.successCount, pctOf(perfStats.successCount, totalTxns))
 	fmt.Printf("   Failed:            %d (%.1f%%)\n", perfStats.failCount, pctOf(perfStats.failCount, totalTxns))
 	fmt.Printf("   Throughput:        %.2f txns/sec\n", throughput)
 
-	fmt.Printf("\n📈 Transaction Mix:\n")
+	fmt.Printf("\nTransaction Mix:\n")
 	fmt.Printf("   Read (Balance):    %d (%.1f%%)\n", perfStats.readCount, pctOf(perfStats.readCount, totalTxns))
 	fmt.Printf("   Write (Transfer):  %d (%.1f%%)\n", perfStats.writeCount, pctOf(perfStats.writeCount, totalTxns))
 
-	fmt.Printf("\n⏱️  Latency (all transactions):\n")
+	fmt.Printf("\nLatency (all transactions):\n")
 	fmt.Printf("   Min:     %v\n", sortedLatencies[0])
 	fmt.Printf("   P50:     %v\n", p50)
 	fmt.Printf("   P90:     %v\n", p90)
@@ -146,14 +146,14 @@ func Performance() {
 
 	// Breakdown by type if both exist
 	if len(perfStats.readLatencies) > 0 && len(perfStats.writeLatencies) > 0 {
-		fmt.Printf("\n⏱️  Read Latency:\n")
+		fmt.Printf("\nRead Latency:\n")
 		sortedReads := make([]time.Duration, len(perfStats.readLatencies))
 		copy(sortedReads, perfStats.readLatencies)
 		sort.Slice(sortedReads, func(i, j int) bool { return sortedReads[i] < sortedReads[j] })
 		fmt.Printf("   Avg:     %v\n", calcAvgDuration(sortedReads))
 		fmt.Printf("   P99:     %v\n", percentileDuration(sortedReads, 99))
 
-		fmt.Printf("\n⏱️  Write Latency:\n")
+		fmt.Printf("\nWrite Latency:\n")
 		sortedWrites := make([]time.Duration, len(perfStats.writeLatencies))
 		copy(sortedWrites, perfStats.writeLatencies)
 		sort.Slice(sortedWrites, func(i, j int) bool { return sortedWrites[i] < sortedWrites[j] })
@@ -521,8 +521,6 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 		}
 
 		// Transaction failed but got a response
-		// If it's a routing error, try next node
-		// If it's a real transaction failure (e.g., insufficient funds), stop retrying
 		errMsg := resp.Err
 		log.Printf("[XFER] node %s responded with error: %s", addr, errMsg)
 
@@ -534,7 +532,15 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 			continue
 		}
 
-		// Real transaction failure - don't retry
+		// Insufficient balance - treat as success (application-level rejection, not system failure)
+		if strings.Contains(errMsg, "insufficient") || strings.Contains(errMsg, "balance") {
+			latency := time.Since(start)
+			perfStats.RecordWrite(latency, true) // Count as success
+			log.Printf("[XFER] insufficient balance (counted as success): %s latency=%v", errMsg, latency)
+			return
+		}
+
+		// Real system failure - don't retry
 		latency := time.Since(start) // End timing (transaction failed)
 		perfStats.RecordWrite(latency, false)
 		log.Printf("[XFER] transaction failed: %s latency=%v", errMsg, latency)

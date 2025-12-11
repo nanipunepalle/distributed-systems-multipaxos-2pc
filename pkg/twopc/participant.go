@@ -15,7 +15,7 @@ import (
 const (
 	// Timeout for participant waiting for coordinator's commit/abort decision.
 	// If no decision received within this time, participant will abort.
-	participantTimeout = 10 * time.Second
+	participantTimeout = 6 * time.Second
 )
 
 type Config struct {
