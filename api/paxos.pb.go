@@ -135,12 +135,11 @@ func (x *Tx) GetAmount() int32 {
 }
 
 type ClientReq struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	ClientId string                 `protobuf:"bytes,1,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
-	Tau      int64                  `protobuf:"varint,2,opt,name=tau,proto3" json:"tau,omitempty"`
-	Tx       *Tx                    `protobuf:"bytes,3,opt,name=tx,proto3" json:"tx,omitempty"`
-	// optional: the shard/cluster this client thinks the tx belongs to
-	ShardId       uint32 `protobuf:"varint,4,opt,name=shard_id,json=shardId,proto3" json:"shard_id,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ClientId      string                 `protobuf:"bytes,1,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	Tau           int64                  `protobuf:"varint,2,opt,name=tau,proto3" json:"tau,omitempty"`
+	Tx            *Tx                    `protobuf:"bytes,3,opt,name=tx,proto3" json:"tx,omitempty"`
+	ShardId       uint32                 `protobuf:"varint,4,opt,name=shard_id,json=shardId,proto3" json:"shard_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

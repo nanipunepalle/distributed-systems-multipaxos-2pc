@@ -75,7 +75,7 @@ func (TxState) EnumDescriptor() ([]byte, []int) {
 
 type TxId struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // globally unique, e.g. "clientId:tau"
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -231,7 +231,7 @@ func (x *PrepareTxReq) GetOp() *TxOp {
 
 type PrepareTxResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"` // YES/NO vote
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -328,8 +328,8 @@ func (x *CommitTxReq) GetTxId() *TxId {
 // ACK response for commit - confirms participant has committed
 type CommitTxResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ack           bool                   `protobuf:"varint,1,opt,name=ack,proto3" json:"ack,omitempty"` // true if commit was successful
-	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`  // error message if any
+	Ack           bool                   `protobuf:"varint,1,opt,name=ack,proto3" json:"ack,omitempty"`
+	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -425,8 +425,8 @@ func (x *AbortTxReq) GetTxId() *TxId {
 // ACK response for abort - confirms participant has aborted
 type AbortTxResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ack           bool                   `protobuf:"varint,1,opt,name=ack,proto3" json:"ack,omitempty"` // true if abort was successful
-	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`  // error message if any
+	Ack           bool                   `protobuf:"varint,1,opt,name=ack,proto3" json:"ack,omitempty"`
+	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

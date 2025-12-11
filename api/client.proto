@@ -4,8 +4,15 @@ package api;
 
 option go_package = "github.com/nanipunepalle/2pc-nanipunepalle/api;api";
 
+enum ConsistencyLevel {
+  LINEARIZABLE = 0;  // Default: full Paxos consensus (strongest)
+  SEQUENTIAL   = 1;  // Sequential consistency: ordered but may read stale
+  EVENTUAL     = 2;  // Eventual consistency: local read/write (fastest)
+}
+
 message BalanceReq {
   string account = 1;
+  ConsistencyLevel consistency = 2;
 }
 
 message BalanceResp {
@@ -21,6 +28,7 @@ message TransferReq {
   string sender    = 3;
   string receiver  = 4;
   int32  amount    = 5;
+  ConsistencyLevel consistency = 6;
 }
 
 message TransferResp {
