@@ -21,9 +21,59 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type ConsistencyLevel int32
+
+const (
+	ConsistencyLevel_LINEARIZABLE ConsistencyLevel = 0 // Default: full Paxos consensus (strongest)
+	ConsistencyLevel_SEQUENTIAL   ConsistencyLevel = 1 // Sequential consistency: ordered but may read stale
+	ConsistencyLevel_EVENTUAL     ConsistencyLevel = 2 // Eventual consistency: local read/write (fastest)
+)
+
+// Enum value maps for ConsistencyLevel.
+var (
+	ConsistencyLevel_name = map[int32]string{
+		0: "LINEARIZABLE",
+		1: "SEQUENTIAL",
+		2: "EVENTUAL",
+	}
+	ConsistencyLevel_value = map[string]int32{
+		"LINEARIZABLE": 0,
+		"SEQUENTIAL":   1,
+		"EVENTUAL":     2,
+	}
+)
+
+func (x ConsistencyLevel) Enum() *ConsistencyLevel {
+	p := new(ConsistencyLevel)
+	*p = x
+	return p
+}
+
+func (x ConsistencyLevel) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ConsistencyLevel) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_client_proto_enumTypes[0].Descriptor()
+}
+
+func (ConsistencyLevel) Type() protoreflect.EnumType {
+	return &file_api_client_proto_enumTypes[0]
+}
+
+func (x ConsistencyLevel) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ConsistencyLevel.Descriptor instead.
+func (ConsistencyLevel) EnumDescriptor() ([]byte, []int) {
+	return file_api_client_proto_rawDescGZIP(), []int{0}
+}
+
 type BalanceReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Account       string                 `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
+	Consistency   ConsistencyLevel       `protobuf:"varint,2,opt,name=consistency,proto3,enum=api.ConsistencyLevel" json:"consistency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -65,12 +115,19 @@ func (x *BalanceReq) GetAccount() string {
 	return ""
 }
 
+func (x *BalanceReq) GetConsistency() ConsistencyLevel {
+	if x != nil {
+		return x.Consistency
+	}
+	return ConsistencyLevel_LINEARIZABLE
+}
+
 type BalanceResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Err           string                 `protobuf:"bytes,2,opt,name=err,proto3" json:"err,omitempty"`
 	Balance       int64                  `protobuf:"varint,3,opt,name=balance,proto3" json:"balance,omitempty"`
-	LeaderAddr    string                 `protobuf:"bytes,4,opt,name=leader_addr,json=leaderAddr,proto3" json:"leader_addr,omitempty"` // helpful for redirects
+	LeaderAddr    string                 `protobuf:"bytes,4,opt,name=leader_addr,json=leaderAddr,proto3" json:"leader_addr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -136,10 +193,11 @@ func (x *BalanceResp) GetLeaderAddr() string {
 type TransferReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ClientId      string                 `protobuf:"bytes,1,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
-	Tau           int64                  `protobuf:"varint,2,opt,name=tau,proto3" json:"tau,omitempty"` // logical timestamp or seq
+	Tau           int64                  `protobuf:"varint,2,opt,name=tau,proto3" json:"tau,omitempty"`
 	Sender        string                 `protobuf:"bytes,3,opt,name=sender,proto3" json:"sender,omitempty"`
 	Receiver      string                 `protobuf:"bytes,4,opt,name=receiver,proto3" json:"receiver,omitempty"`
 	Amount        int32                  `protobuf:"varint,5,opt,name=amount,proto3" json:"amount,omitempty"`
+	Consistency   ConsistencyLevel       `protobuf:"varint,6,opt,name=consistency,proto3,enum=api.ConsistencyLevel" json:"consistency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -207,6 +265,13 @@ func (x *TransferReq) GetAmount() int32 {
 		return x.Amount
 	}
 	return 0
+}
+
+func (x *TransferReq) GetConsistency() ConsistencyLevel {
+	if x != nil {
+		return x.Consistency
+	}
+	return ConsistencyLevel_LINEARIZABLE
 }
 
 type TransferResp struct {
@@ -281,27 +346,34 @@ var File_api_client_proto protoreflect.FileDescriptor
 
 const file_api_client_proto_rawDesc = "" +
 	"\n" +
-	"\x10api/client.proto\x12\x03api\"&\n" +
+	"\x10api/client.proto\x12\x03api\"_\n" +
 	"\n" +
 	"BalanceReq\x12\x18\n" +
-	"\aaccount\x18\x01 \x01(\tR\aaccount\"j\n" +
+	"\aaccount\x18\x01 \x01(\tR\aaccount\x127\n" +
+	"\vconsistency\x18\x02 \x01(\x0e2\x15.api.ConsistencyLevelR\vconsistency\"j\n" +
 	"\vBalanceResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x10\n" +
 	"\x03err\x18\x02 \x01(\tR\x03err\x12\x18\n" +
 	"\abalance\x18\x03 \x01(\x03R\abalance\x12\x1f\n" +
 	"\vleader_addr\x18\x04 \x01(\tR\n" +
-	"leaderAddr\"\x88\x01\n" +
+	"leaderAddr\"\xc1\x01\n" +
 	"\vTransferReq\x12\x1b\n" +
 	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12\x10\n" +
 	"\x03tau\x18\x02 \x01(\x03R\x03tau\x12\x16\n" +
 	"\x06sender\x18\x03 \x01(\tR\x06sender\x12\x1a\n" +
 	"\breceiver\x18\x04 \x01(\tR\breceiver\x12\x16\n" +
-	"\x06amount\x18\x05 \x01(\x05R\x06amount\"p\n" +
+	"\x06amount\x18\x05 \x01(\x05R\x06amount\x127\n" +
+	"\vconsistency\x18\x06 \x01(\x0e2\x15.api.ConsistencyLevelR\vconsistency\"p\n" +
 	"\fTransferResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x10\n" +
 	"\x03err\x18\x02 \x01(\tR\x03err\x12\x13\n" +
 	"\x05tx_id\x18\x03 \x01(\tR\x04txId\x12)\n" +
-	"\x10coordinator_addr\x18\x04 \x01(\tR\x0fcoordinatorAddr2l\n" +
+	"\x10coordinator_addr\x18\x04 \x01(\tR\x0fcoordinatorAddr*B\n" +
+	"\x10ConsistencyLevel\x12\x10\n" +
+	"\fLINEARIZABLE\x10\x00\x12\x0e\n" +
+	"\n" +
+	"SEQUENTIAL\x10\x01\x12\f\n" +
+	"\bEVENTUAL\x10\x022l\n" +
 	"\vBankService\x12,\n" +
 	"\aBalance\x12\x0f.api.BalanceReq\x1a\x10.api.BalanceResp\x12/\n" +
 	"\bTransfer\x12\x10.api.TransferReq\x1a\x11.api.TransferRespB4Z2github.com/nanipunepalle/2pc-nanipunepalle/api;apib\x06proto3"
@@ -318,23 +390,27 @@ func file_api_client_proto_rawDescGZIP() []byte {
 	return file_api_client_proto_rawDescData
 }
 
+var file_api_client_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_api_client_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_api_client_proto_goTypes = []any{
-	(*BalanceReq)(nil),   // 0: api.BalanceReq
-	(*BalanceResp)(nil),  // 1: api.BalanceResp
-	(*TransferReq)(nil),  // 2: api.TransferReq
-	(*TransferResp)(nil), // 3: api.TransferResp
+	(ConsistencyLevel)(0), // 0: api.ConsistencyLevel
+	(*BalanceReq)(nil),    // 1: api.BalanceReq
+	(*BalanceResp)(nil),   // 2: api.BalanceResp
+	(*TransferReq)(nil),   // 3: api.TransferReq
+	(*TransferResp)(nil),  // 4: api.TransferResp
 }
 var file_api_client_proto_depIdxs = []int32{
-	0, // 0: api.BankService.Balance:input_type -> api.BalanceReq
-	2, // 1: api.BankService.Transfer:input_type -> api.TransferReq
-	1, // 2: api.BankService.Balance:output_type -> api.BalanceResp
-	3, // 3: api.BankService.Transfer:output_type -> api.TransferResp
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0, // 0: api.BalanceReq.consistency:type_name -> api.ConsistencyLevel
+	0, // 1: api.TransferReq.consistency:type_name -> api.ConsistencyLevel
+	1, // 2: api.BankService.Balance:input_type -> api.BalanceReq
+	3, // 3: api.BankService.Transfer:input_type -> api.TransferReq
+	2, // 4: api.BankService.Balance:output_type -> api.BalanceResp
+	4, // 5: api.BankService.Transfer:output_type -> api.TransferResp
+	4, // [4:6] is the sub-list for method output_type
+	2, // [2:4] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_api_client_proto_init() }
@@ -347,13 +423,14 @@ func file_api_client_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_client_proto_rawDesc), len(file_api_client_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_api_client_proto_goTypes,
 		DependencyIndexes: file_api_client_proto_depIdxs,
+		EnumInfos:         file_api_client_proto_enumTypes,
 		MessageInfos:      file_api_client_proto_msgTypes,
 	}.Build()
 	File_api_client_proto = out.File

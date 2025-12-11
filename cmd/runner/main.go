@@ -23,6 +23,9 @@ const numClients = 10
 const transferTimeout = 4 * time.Second
 const maxRetries = 3
 
+// Global consistency level (set via -consistency flag)
+var consistencyLevel api.ConsistencyLevel = api.ConsistencyLevel_LINEARIZABLE
+
 type ClientState struct {
 	ID       string
 	TauBase  int64
@@ -460,13 +463,14 @@ func doBalance(cfg ClientConfig, account string) {
 	start := time.Now()
 
 	req := &api.BalanceReq{
-		Account: account,
+		Account:     account,
+		Consistency: consistencyLevel,
 	}
 
 	// Route based on which shard owns this account
 	addrs := bootstrapForAccount(cfg, account)
-	log.Printf("[BAL] account=%s shard=%d targets=%v",
-		account, shardForAccount(cfg, account), addrs)
+	log.Printf("[BAL] account=%s shard=%d targets=%v consistency=%v",
+		account, shardForAccount(cfg, account), addrs, consistencyLevel)
 
 	for _, addr := range addrs {
 		resp, redirect, err := sendBalanceRPC(addr, req)
@@ -502,16 +506,17 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 	start := time.Now()
 
 	req := &api.TransferReq{
-		ClientId: clientID,
-		Tau:      tau,
-		Sender:   s,
-		Receiver: r,
-		Amount:   amt,
+		ClientId:    clientID,
+		Tau:         tau,
+		Sender:      s,
+		Receiver:    r,
+		Amount:      amt,
+		Consistency: consistencyLevel,
 	}
 
 	addrs := bootstrapForAccount(cfg, s)
-	log.Printf("[XFER] tx=(%s -> %s amt=%d) tau=%d client=%s senderShard=%d targets=%v",
-		s, r, amt, tau, clientID, shardForAccount(cfg, s), addrs)
+	log.Printf("[XFER] tx=(%s -> %s amt=%d) tau=%d client=%s senderShard=%d targets=%v consistency=%v",
+		s, r, amt, tau, clientID, shardForAccount(cfg, s), addrs, consistencyLevel)
 
 	var lastErr string
 
@@ -703,10 +708,33 @@ func setupLiveNodes(cfg ClientConfig, liveNodes []string) {
 // Main runner
 // ---------------------------
 
+// parseConsistencyLevel converts a string to api.ConsistencyLevel
+func parseConsistencyLevel(s string) (api.ConsistencyLevel, error) {
+	switch strings.ToLower(s) {
+	case "linearizable", "lin", "strong":
+		return api.ConsistencyLevel_LINEARIZABLE, nil
+	case "sequential", "seq":
+		return api.ConsistencyLevel_SEQUENTIAL, nil
+	case "eventual", "ev", "weak":
+		return api.ConsistencyLevel_EVENTUAL, nil
+	default:
+		return api.ConsistencyLevel_LINEARIZABLE, fmt.Errorf("unknown consistency level: %s (valid: linearizable, sequential, eventual)", s)
+	}
+}
+
 func main() {
 	clientCfgPath := flag.String("client-config", "configs/client.json", "client config json")
 	csvPath := flag.String("csv", "tests/input.csv", "test CSV file")
+	consistencyFlag := flag.String("consistency", "linearizable", "consistency level: linearizable (default), sequential, eventual")
 	flag.Parse()
+
+	// Parse and set consistency level
+	var err error
+	consistencyLevel, err = parseConsistencyLevel(*consistencyFlag)
+	if err != nil {
+		log.Fatalf("invalid consistency level: %v", err)
+	}
+	log.Printf("[CONFIG] Consistency level: %v", consistencyLevel)
 
 	// load client config
 	var cfg ClientConfig
