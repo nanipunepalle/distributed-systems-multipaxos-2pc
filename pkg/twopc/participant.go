@@ -6,9 +6,16 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/nanipunepalle/2pc-nanipunepalle/api"
 	"github.com/nanipunepalle/2pc-nanipunepalle/pkg/paxos"
+)
+
+const (
+	// Timeout for participant waiting for coordinator's commit/abort decision.
+	// If no decision received within this time, participant will abort.
+	participantTimeout = 10 * time.Second
 )
 
 type Config struct {
@@ -21,8 +28,10 @@ type Config struct {
 
 // Per-tx state for GetTxStatus / debugging.
 type txState struct {
-	op    *api.TxOp
-	state api.TxState
+	op        *api.TxOp
+	state     api.TxState
+	timer     *time.Timer   // timeout timer for prepared state
+	timerDone chan struct{} // signal to stop timer goroutine
 }
 
 type Participant struct {
@@ -56,6 +65,8 @@ func NewParticipant(cfg Config) *Participant {
 
 // Phase 1: Prepare
 // This runs Paxos consensus to replicate the prepare decision across the cluster.
+// Starts a timeout timer - if coordinator doesn't send commit/abort within timeout,
+// participant will automatically abort.
 func (p *Participant) PrepareTx(
 	ctx context.Context,
 	req *api.PrepareTxReq,
@@ -84,12 +95,23 @@ func (p *Participant) PrepareTx(
 		}, nil
 	}
 
+	// Start timeout timer for this prepared transaction
+	timerDone := make(chan struct{})
+	timer := time.AfterFunc(participantTimeout, func() {
+		p.timeoutAbort(txID, op)
+	})
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.txStates[txID] = &txState{
-		op:    op,
-		state: api.TxState_TX_PREPARED,
+		op:        op,
+		state:     api.TxState_TX_PREPARED,
+		timer:     timer,
+		timerDone: timerDone,
 	}
+
+	p.logger.Printf("[2PC][%s] PrepareTx SUCCESS, timer started (timeout=%v) for id=%s",
+		p.nodeID, participantTimeout, txID)
 
 	return &api.PrepareTxResp{Ok: true}, nil
 }
@@ -97,6 +119,7 @@ func (p *Participant) PrepareTx(
 // Phase 2: Commit
 // This runs Paxos consensus to replicate the commit decision across the cluster.
 // Returns ACK to coordinator after consensus is achieved.
+// Stops the participant timeout timer.
 func (p *Participant) CommitTx(
 	ctx context.Context,
 	req *api.CommitTxReq,
@@ -104,6 +127,9 @@ func (p *Participant) CommitTx(
 
 	txID := req.GetTxId().GetId()
 	p.logger.Printf("[2PC][%s] CommitTx id=%s", p.nodeID, txID)
+
+	// Stop the timeout timer since we received coordinator's decision
+	p.stopTimer(txID)
 
 	// Get the transaction details from our stored state.
 	p.mu.Lock()
@@ -146,6 +172,7 @@ func (p *Participant) CommitTx(
 // Phase 2: Abort
 // This runs Paxos consensus to replicate the abort decision across the cluster.
 // Returns ACK to coordinator after consensus is achieved.
+// Stops the participant timeout timer.
 func (p *Participant) AbortTx(
 	ctx context.Context,
 	req *api.AbortTxReq,
@@ -153,6 +180,9 @@ func (p *Participant) AbortTx(
 
 	txID := req.GetTxId().GetId()
 	p.logger.Printf("[2PC][%s] AbortTx id=%s", p.nodeID, txID)
+
+	// Stop the timeout timer since we received coordinator's decision
+	p.stopTimer(txID)
 
 	// Get the transaction details from our stored state.
 	p.mu.Lock()
@@ -190,6 +220,65 @@ func (p *Participant) AbortTx(
 
 	p.logger.Printf("[2PC][%s] AbortTx ACK sent for id=%s", p.nodeID, txID)
 	return &api.AbortTxResp{Ack: true}, nil
+}
+
+// stopTimer stops the timeout timer for a transaction.
+// Called when coordinator sends commit or abort decision.
+func (p *Participant) stopTimer(txID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if st, ok := p.txStates[txID]; ok && st.timer != nil {
+		st.timer.Stop()
+		st.timer = nil
+		p.logger.Printf("[2PC][%s] Timer stopped for tx=%s", p.nodeID, txID)
+	}
+}
+
+// timeoutAbort is called when participant timeout expires without receiving
+// coordinator's commit/abort decision. This aborts the prepared transaction.
+func (p *Participant) timeoutAbort(txID string, op *api.TxOp) {
+	p.mu.Lock()
+	st, ok := p.txStates[txID]
+	// Only abort if still in PREPARED state
+	if !ok || st.state != api.TxState_TX_PREPARED {
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+
+	p.logger.Printf("[2PC][%s] TIMEOUT: No decision from coordinator for tx=%s, aborting...",
+		p.nodeID, txID)
+
+	// Get op details
+	var sender, receiver string
+	var amount int64
+	if op != nil {
+		sender = op.GetSender()
+		receiver = op.GetReceiver()
+		amount = int64(op.GetAmount())
+	}
+
+	// Run Paxos consensus for the abort phase (timeout-triggered).
+	if err := p.replica.Propose2PC(context.Background(), &paxos.TwoPCTx{
+		TxID:     txID,
+		Sender:   sender,
+		Receiver: receiver,
+		Amount:   amount,
+		Phase:    paxos.TwoPCPhaseAbort,
+	}); err != nil {
+		p.logger.Printf("[2PC][%s] TIMEOUT AbortTx FAILED for tx=%s: %v", p.nodeID, txID, err)
+		return
+	}
+
+	p.mu.Lock()
+	if st, ok := p.txStates[txID]; ok {
+		st.state = api.TxState_TX_ABORTED
+		st.timer = nil
+	}
+	p.mu.Unlock()
+
+	p.logger.Printf("[2PC][%s] TIMEOUT: tx=%s aborted successfully", p.nodeID, txID)
 }
 
 // Debug / recovery helper
