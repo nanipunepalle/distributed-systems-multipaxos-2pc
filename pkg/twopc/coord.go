@@ -14,7 +14,7 @@ import (
 
 const (
 	maxRetries      = 3
-	decisionTimeout = 3 * time.Second
+	decisionTimeout = 2 * time.Second
 )
 
 type CoordConfig struct {

@@ -19,9 +19,38 @@ import (
 	"google.golang.org/grpc"
 )
 
-// ---------------------------
-// Performance Statistics
-// ---------------------------
+const numClients = 10
+const transferTimeout = 4 * time.Second
+const maxRetries = 3
+
+type ClientState struct {
+	ID       string
+	TauBase  int64
+	TxnCount int64
+}
+
+var clients [numClients]*ClientState
+
+func initClients(setID int) {
+	baseTime := time.Now().UnixNano()
+	for i := 0; i < numClients; i++ {
+		clients[i] = &ClientState{
+			ID:       fmt.Sprintf("runner-set%d-c%d", setID, i+1),
+			TauBase:  baseTime + int64(i)*1000000,
+			TxnCount: 0,
+		}
+	}
+}
+
+func getClientForTxn(txnIndex int) *ClientState {
+	clientIdx := txnIndex % numClients
+	return clients[clientIdx]
+}
+
+func (c *ClientState) NextTau() int64 {
+	c.TxnCount++
+	return c.TauBase + c.TxnCount
+}
 
 type PerformanceStats struct {
 	mu             sync.Mutex
@@ -390,7 +419,7 @@ func sendTransferRPC(addr string, req *api.TransferReq) (*api.TransferResp, stri
 	defer conn.Close()
 
 	client := api.NewBankServiceClient(conn)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), transferTimeout)
 	defer cancel()
 
 	resp, err := client.Transfer(ctx, req)
@@ -470,7 +499,7 @@ func doBalance(cfg ClientConfig, account string) {
 }
 
 func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string, amt int32) {
-	start := time.Now() // Start timing
+	start := time.Now()
 
 	req := &api.TransferReq{
 		ClientId: clientID,
@@ -480,72 +509,76 @@ func doTransfer(cfg ClientConfig, clientID string, tau int64, s string, r string
 		Amount:   amt,
 	}
 
-	// route based on sender's shard (coordinator shard)
 	addrs := bootstrapForAccount(cfg, s)
-	log.Printf("[XFER] tx=(%s -> %s amt=%d) tau=%d senderShard=%d targets=%v",
-		s, r, amt, tau, shardForAccount(cfg, s), addrs)
+	log.Printf("[XFER] tx=(%s -> %s amt=%d) tau=%d client=%s senderShard=%d targets=%v",
+		s, r, amt, tau, clientID, shardForAccount(cfg, s), addrs)
 
 	var lastErr string
-	for _, addr := range addrs {
-		resp, redirect, err := sendTransferRPC(addr, req)
-		if err != nil {
-			log.Printf("[XFER] error contacting %s: %v", addr, err)
-			lastErr = err.Error()
-			continue
+
+	// Retry loop with timeout
+	for retry := 0; retry < maxRetries; retry++ {
+		if retry > 0 {
+			log.Printf("[XFER] retry %d/%d for tau=%d client=%s", retry, maxRetries-1, tau, clientID)
 		}
 
-		if redirect != "" {
-			log.Printf("[XFER] redirect to coordinator %s", redirect)
-			resp, _, err = sendTransferRPC(redirect, req)
+		for _, addr := range addrs {
+			resp, redirect, err := sendTransferRPC(addr, req)
 			if err != nil {
-				log.Printf("[XFER] redirect failed: %v", err)
+				log.Printf("[XFER] error contacting %s: %v", addr, err)
 				lastErr = err.Error()
+				// Check if it's a timeout - will retry
+				if strings.Contains(err.Error(), "context deadline exceeded") ||
+					strings.Contains(err.Error(), "timeout") {
+					log.Printf("[XFER] timeout after %v, will retry", transferTimeout)
+				}
 				continue
 			}
-		}
 
-		if resp.Ok {
-			latency := time.Since(start) // End timing (success)
-			perfStats.RecordWrite(latency, true)
-			log.Printf("[XFER] success tx_id=%s via %s latency=%v", resp.TxId, addr, latency)
-			return // Success - exit
-		}
+			if redirect != "" {
+				log.Printf("[XFER] redirect to coordinator %s", redirect)
+				resp, _, err = sendTransferRPC(redirect, req)
+				if err != nil {
+					log.Printf("[XFER] redirect failed: %v", err)
+					lastErr = err.Error()
+					continue
+				}
+			}
 
-		// Transaction failed but got a response
-		errMsg := resp.Err
-		log.Printf("[XFER] node %s responded with error: %s", addr, errMsg)
+			if resp.Ok {
+				latency := time.Since(start)
+				perfStats.RecordWrite(latency, true)
+				log.Printf("[XFER] success tx_id=%s via %s latency=%v retries=%d", resp.TxId, addr, latency, retry)
+				return
+			}
 
-		// Continue trying if it's a routing/coordination issue
-		if strings.Contains(errMsg, "not coordinator") ||
-			strings.Contains(errMsg, "forward") ||
-			strings.Contains(errMsg, "leader") {
-			lastErr = errMsg
-			continue
-		}
+			errMsg := resp.Err
+			log.Printf("[XFER] node %s responded with error: %s", addr, errMsg)
 
-		// Insufficient balance - treat as success
-		if strings.Contains(errMsg, "insufficient") || strings.Contains(errMsg, "balance") {
+			if strings.Contains(errMsg, "not coordinator") ||
+				strings.Contains(errMsg, "forward") ||
+				strings.Contains(errMsg, "leader") {
+				lastErr = errMsg
+				continue
+			}
+
+			if strings.Contains(errMsg, "insufficient") || strings.Contains(errMsg, "balance") {
+				latency := time.Since(start)
+				perfStats.RecordWrite(latency, true)
+				log.Printf("[XFER] insufficient balance (counted as success): %s latency=%v", errMsg, latency)
+				return
+			}
+
 			latency := time.Since(start)
-			perfStats.RecordWrite(latency, true) // Count as success
-			log.Printf("[XFER] insufficient balance (counted as success): %s latency=%v", errMsg, latency)
+			perfStats.RecordWrite(latency, false)
+			log.Printf("[XFER] transaction failed: %s latency=%v", errMsg, latency)
 			return
 		}
-
-		// Real system failure - don't retry
-		latency := time.Since(start)
-		perfStats.RecordWrite(latency, false)
-		log.Printf("[XFER] transaction failed: %s latency=%v", errMsg, latency)
-		return
 	}
 
 	latency := time.Since(start)
 	perfStats.RecordWrite(latency, false)
-	log.Printf("[XFER] all nodes failed, last error: %s latency=%v", lastErr, latency)
+	log.Printf("[XFER] all retries exhausted after %d attempts, last error: %s latency=%v", maxRetries, lastErr, latency)
 }
-
-// ---------------------------
-// Failure / recovery helpers
-// ---------------------------
 
 // setNodeSilence calls PaxosReplica.SetSilence(enable) on node ni.
 func setNodeSilence(cfg ClientConfig, nodeID string, enable bool) {
@@ -826,8 +859,11 @@ func main() {
 		perfStats.Reset()
 		perfStats.Start()
 
-		// Execute commands in order
-		clientID := fmt.Sprintf("runner-set%d", set)
+		// Initialize 10 clients for round-robin
+		initClients(set)
+
+		// Execute commands in order with round-robin client assignment
+		txnIndex := 0
 		for idx, row := range rows {
 			cmd := row.Command
 			fmt.Printf("[SET %d] Command %d: %s\n", set, idx+1, cmd)
@@ -844,8 +880,12 @@ func main() {
 
 			from, to, amt, ok := parseTxnCommand(cmd)
 			if ok {
-				tau := time.Now().UnixNano()
-				doTransfer(cfg, clientID, tau, from, to, amt)
+				// Round-robin: txn 0->client0, txn 1->client1, ..., txn 10->client0
+				client := getClientForTxn(txnIndex)
+				tau := client.NextTau()
+				log.Printf("[CLIENT] txn %d assigned to %s (tau=%d)", txnIndex+1, client.ID, tau)
+				doTransfer(cfg, client.ID, tau, from, to, amt)
+				txnIndex++
 				continue
 			}
 

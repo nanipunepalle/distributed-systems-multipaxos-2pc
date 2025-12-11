@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	participantTimeout = 6 * time.Second
+	participantTimeout = 3 * time.Second
 )
 
 type Config struct {
